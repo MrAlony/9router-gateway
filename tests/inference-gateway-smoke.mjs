@@ -150,6 +150,26 @@ try {
   }
   assert.equal(providerCalls.length, 5);
 
+  const agent = await call(router, "/v1/chat/completions", {
+    model: alias,
+    userAgent: "antigravity",
+    stream: true,
+    request: {
+      contents: [{ role: "user", parts: [{ text: "Tool schema test" }] }],
+      tools: [{ functionDeclarations: [{
+        name: "list_items",
+        parameters: {
+          type: "OBJECT",
+          properties: { items: { type: "ARRAY", maxItems: "12", items: { type: "STRING" } } },
+        },
+      }] }],
+    },
+  });
+  const agentReply = await agent.text();
+  assert.equal(agent.status, 200, agentReply);
+  assert.match(agentReply, /gateway verified/);
+  assert.equal(providerCalls[5].tools[0].function.parameters.properties.items.maxItems, 12);
+
   if (gateway) {
     await new Promise((resolve) => gateway.server.close(resolve));
     for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
@@ -157,7 +177,7 @@ try {
       assert.equal(response.status, 502, await response.clone().text());
       await response.body.cancel();
     }
-    assert.equal(providerCalls.length, 5, "Requests must stop before the model provider when the gateway is down");
+    assert.equal(providerCalls.length, 6, "Requests must stop before the model provider when the gateway is down");
   }
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);

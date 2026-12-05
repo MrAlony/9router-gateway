@@ -85,32 +85,38 @@ export function antigravityToOpenAIRequest(model, body, stream) {
   return result;
 }
 
-// Recursively convert Antigravity schema types (OBJECT, STRING, etc.) to lowercase
-// and strip unsupported fields like enumDescriptions
+const SCHEMA_COUNT_FIELDS = ["minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties"];
+
+// Normalize protobuf JSON schema fields before passing them to JSON Schema validators.
 function normalizeSchemaTypes(schema) {
   if (!schema || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) return schema.map(normalizeSchemaTypes);
 
-  const result = Array.isArray(schema) ? [...schema] : { ...schema };
-
+  const result = { ...schema };
 
   if (typeof result.type === "string") {
     result.type = result.type.toLowerCase();
   }
 
-  // Strip enumDescriptions — not supported by upstream APIs
   delete result.enumDescriptions;
 
-
-  if (result.properties) {
-    const normalized = {};
-    for (const [key, val] of Object.entries(result.properties)) {
-      normalized[key] = normalizeSchemaTypes(val);
+  // Antigravity encodes int64 count bounds as decimal strings.
+  for (const field of SCHEMA_COUNT_FIELDS) {
+    const value = result[field];
+    if (typeof value === "string" && /^\d+$/.test(value) && Number.isSafeInteger(Number(value))) {
+      result[field] = Number(value);
     }
-    result.properties = normalized;
   }
 
-  if (result.items) {
-    result.items = normalizeSchemaTypes(result.items);
+  for (const field of ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]) {
+    if (result[field] && typeof result[field] === "object" && !Array.isArray(result[field])) {
+      result[field] = Object.fromEntries(
+        Object.entries(result[field]).map(([key, value]) => [key, normalizeSchemaTypes(value)]),
+      );
+    }
+  }
+  for (const field of ["items", "anyOf", "allOf", "oneOf", "prefixItems", "additionalProperties", "contains", "not", "if", "then", "else"]) {
+    if (result[field] !== undefined) result[field] = normalizeSchemaTypes(result[field]);
   }
 
   return result;

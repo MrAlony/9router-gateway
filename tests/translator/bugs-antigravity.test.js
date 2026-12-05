@@ -10,6 +10,32 @@ import { ANTIGRAVITY_DEFAULT_SYSTEM } from "../../open-sse/config/appConstants.j
 const AG2O = (req) =>
   translateRequest(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, "m", { request: req }, true, null, null);
 
+describe("Antigravity tool schema translation for Codex", () => {
+  it("keeps nested count bounds numeric and leaves property names and literal values unchanged", () => {
+    const original = {
+      type: "OBJECT",
+      properties: {
+        maxItems: {
+          type: "ARRAY", maxItems: "12", minItems: "0",
+          items: { anyOf: [{ type: "STRING", maxLength: "20", enum: ["12"] }] },
+        },
+      },
+    };
+    const output = translateRequest(FORMATS.ANTIGRAVITY, FORMATS.OPENAI_RESPONSES, "m", {
+      request: {
+        contents: [{ role: "user", parts: [{ text: "probe" }] }],
+        tools: [{ functionDeclarations: [{ name: "list_items", parameters: original }] }],
+      },
+    }, true, null, "codex");
+
+    expect(output.tools[0].parameters.properties.maxItems).toEqual({
+      type: "array", maxItems: 12, minItems: 0,
+      items: { anyOf: [{ type: "string", maxLength: 20, enum: ["12"] }] },
+    });
+    expect(original.properties.maxItems.maxItems).toBe("12");
+  });
+});
+
 describe("Antigravity → OpenAI", () => {
   // antigravity-to-openai.js — content with BOTH functionResponse and functionCall/text
   // previously returned toolResults early → dropped tool calls / text (fixed in #2225)
