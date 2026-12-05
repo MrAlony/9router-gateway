@@ -9,7 +9,7 @@ const { MODEL_NO_MAP, blocksInferenceGatewayPassthrough } = require("../../src/m
 describe("Antigravity startup when the inference gateway is required", () => {
   it.each([
     "loadCodeAssist", "onboardUser", "fetchUserInfo", "fetchAdminControls",
-    "fetchAvailableModels", "listExperiments", "retrieveUserQuotaSummary",
+    "fetchAvailableModels", "listExperiments", "retrieveUserQuotaSummary", "searchSnippets",
   ])(
     "lets the %s control request reach Antigravity",
     (action) => {
@@ -19,7 +19,7 @@ describe("Antigravity startup when the inference gateway is required", () => {
     },
   );
 
-  it.each(["generateContent", "streamGenerateContent", "loadCodeAssistExtra", "unknownAction"])(
+  it.each(["generateContent", "streamGenerateContent", "loadCodeAssistExtra", "searchSnippetsExtra", "unknownAction"])(
     "blocks direct passthrough for the %s request",
     (action) => {
       expect(blocksInferenceGatewayPassthrough("antigravity", {

@@ -56,6 +56,7 @@ const ANTIGRAVITY_CONTROL_PATHS = new Set([
   "/v1internal:fetchAvailableModels",
   "/v1internal:listExperiments",
   "/v1internal:retrieveUserQuotaSummary",
+  "/v1internal:searchSnippets",
 ]);
 
 function blocksInferenceGatewayPassthrough(tool, req) {
