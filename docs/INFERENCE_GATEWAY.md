@@ -35,3 +35,10 @@ The fork CLI defaults to a data directory based on its scoped package's unqualif
     node tests/inference-gateway-smoke.mjs
 
 For a CLI package build, run the same smoke test with cli/app as its argument. Build and smoke-test processes should use isolated data directories. The smoke test creates its fixture data under .scratch.
+
+To test with a running local Sleev gateway and an isolated mock model provider, set the optional test template in the same PowerShell session. The test replaces {router} with its temporary 9Router address.
+
+    $env:NINEROUTER_TEST_GATEWAY_TEMPLATE = 'http://127.0.0.1:17321/sleev/opencode/{router}'
+    node tests/inference-gateway-smoke.mjs cli/app
+
+The live test covers streaming Chat Completions, Responses, Anthropic Messages, Gemini, and the mapped MITM handler. It leaves Sleev running. The default simulated-gateway test checks that inference stops if the gateway goes offline.

@@ -21,6 +21,8 @@ const reservation = await listen(() => {});
 const port = reservation.server.address().port;
 const router = reservation.url;
 await new Promise((resolve) => reservation.server.close(resolve));
+const gatewayTemplate = process.env.NINEROUTER_TEST_GATEWAY_TEMPLATE;
+if (gatewayTemplate) assert.ok(gatewayTemplate.includes("{router}"), "Include {router} in the test gateway URL");
 const calls = [];
 const providerCalls = [];
 const provider = await listen(async (req, res) => {
@@ -39,11 +41,11 @@ const provider = await listen(async (req, res) => {
   res.end("data: [DONE]\n\n");
 });
 
-const gateway = await listen(async (req, res) => {
+const gateway = gatewayTemplate ? null : await listen(async (req, res) => {
   try {
     const body = await new Response(Readable.toWeb(req)).json();
     calls.push({ url: req.url, model: body.model, auth: req.headers.authorization });
-    body.messages[0].content += " (processed)";
+    if (typeof body.messages?.[0]?.content === "string") body.messages[0].content += " (processed)";
     const result = await fetch(router + req.url.replace(/^\/gateway/, ""), {
       method: req.method,
       headers: { "content-type": "application/json", authorization: req.headers.authorization },
@@ -62,7 +64,7 @@ const child = spawn(process.execPath, ["custom-server.js", "--port", String(port
   cwd: resolve(process.argv[2] || ".next/standalone"),
   env: {
     ...process.env, HOSTNAME: "127.0.0.1", PORT: String(port), DATA_DIR: dataDir, INITIAL_PASSWORD: password,
-    NINEROUTER_INFERENCE_GATEWAY_URL: gateway.url + "/gateway",
+    NINEROUTER_INFERENCE_GATEWAY_URL: gatewayTemplate?.replace("{router}", router) || gateway.url + "/gateway",
     NEXT_TELEMETRY_DISABLED: "1",
   },
   stdio: ["ignore", "pipe", "pipe"],
@@ -113,10 +115,12 @@ try {
   assert.equal(direct.status, 200, await direct.clone().text());
   assert.match(direct.headers.get("content-type"), /text\/event-stream/);
   assert.match(await direct.text(), /gateway verified/);
-  assert.equal(calls[0].model, alias);
-  assert.notEqual(calls[0].auth, "Bearer " + key);
   assert.equal(providerCalls[0].model, "future-model");
-  assert.equal(providerCalls[0].messages[0].content, "hello (processed)");
+  if (gateway) {
+    assert.equal(calls[0].model, alias);
+    assert.notEqual(calls[0].auth, "Bearer " + key);
+    assert.equal(providerCalls[0].messages[0].content, "hello (processed)");
+  }
 
   process.env.DATA_DIR = dataDir;
   process.env.MITM_ROUTER_BASE = router;
@@ -130,20 +134,36 @@ try {
   const mapped = await call(mitm.url, "/chat/completions", { ...body, model: "client-model-slot" });
   assert.equal(mapped.status, 200, await mapped.clone().text());
   assert.match(await mapped.text(), /gateway verified/);
-  assert.equal(calls[1].model, alias);
+  if (gateway) assert.equal(calls[1].model, alias);
   assert.equal(providerCalls.length, 2);
 
-  await new Promise((resolve) => gateway.server.close(resolve));
-  for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
-    const response = await call(base, path);
-    assert.equal(response.status, 502, await response.clone().text());
-    await response.body.cancel();
+  const protocols = [
+    ["/v1/responses", { model: alias, stream: true, input: [{ role: "user", content: "responses test" }] }],
+    ["/v1/messages", { ...body, max_tokens: 24 }],
+    ["/v1beta/models/" + alias + ":streamGenerateContent?alt=sse", { contents: [{ role: "user", parts: [{ text: "gemini test" }] }] }],
+  ];
+  for (const [path, payload] of protocols) {
+    const response = await call(router, path, payload);
+    const text = await response.text();
+    assert.equal(response.status, 200, path + " " + text);
+    assert.match(text, /gateway verified/, path);
   }
-  assert.equal(providerCalls.length, 2, "Requests must stop before the model provider when the gateway is down");
+  assert.equal(providerCalls.length, 5);
+
+  if (gateway) {
+    await new Promise((resolve) => gateway.server.close(resolve));
+    for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
+      const response = await call(base, path);
+      assert.equal(response.status, 502, await response.clone().text());
+      await response.body.cancel();
+    }
+    assert.equal(providerCalls.length, 5, "Requests must stop before the model provider when the gateway is down");
+  }
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);
   await discovery.body.cancel();
-  console.log("Standalone API, post-start alias, streaming transform, mapped MITM and fail-closed checks passed");
+  console.log("Chat Completions, Responses, Messages, Gemini and mapped MITM streaming passed with a post-start alias");
+  if (gateway) console.log("Gateway transform and fail-closed checks passed");
 } catch (error) {
   console.error({ gatewayCalls: calls.length, providerCalls: providerCalls.length });
   console.error(log);
