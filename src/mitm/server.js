@@ -7,7 +7,7 @@ const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
 const { log, err, dumpRequest, createResponseDumper, clearDumpDir } = require("./logger");
-const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, extractModel } = require("./config");
+const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, blocksInferenceGatewayPassthrough, extractModel } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
 const { getMitmAlias } = require("./dbReader");
@@ -126,9 +126,7 @@ function getMappedModel(tool, model) {
 async function passthrough(req, res, bodyBuffer, onResponse) {
   const gatewayRequired = process.env.NINEROUTER_GATEWAY_REQUIRED === "1" ||
     Boolean(process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim());
-  const detectedTool = getToolForHost(req.headers.host);
-  if (gatewayRequired && ((detectedTool && isChatRequest(detectedTool, req)) ||
-      !["GET", "HEAD", "OPTIONS"].includes(req.method))) {
+  if (gatewayRequired && blocksInferenceGatewayPassthrough(getToolForHost(req.headers.host), req)) {
     res.writeHead(503, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Map this request to a 9Router model to use the inference gateway", type: "inference_gateway_required" } }));
     return;
@@ -151,26 +149,26 @@ async function passthrough(req, res, bodyBuffer, onResponse) {
 
   // ALPN negotiate: try HTTP/2 first (like browsers/mitmweb), fallback HTTP/1.1
   try {
-    const proto = await negotiateAlpn(targetHost);
+    const proto = await negotiateAlpn(targetHost, gatewayRequired);
     if (proto === "h2") {
-      return await passthroughHttp2(req, res, bodyForForwarding, headersForForwarding, targetHost, onResponse, dumper);
+      return await passthroughHttp2(req, res, bodyForForwarding, headersForForwarding, targetHost, onResponse, dumper, gatewayRequired);
     }
   } catch (e) {
     err(`[mitm] ALPN negotiate failed: ${e.message}, fallback to HTTP/1.1`);
   }
 
-  return passthroughHttps(req, res, bodyForForwarding, headersForForwarding, targetHost, onResponse, dumper);
+  return passthroughHttps(req, res, bodyForForwarding, headersForForwarding, targetHost, onResponse, dumper, gatewayRequired);
 }
 
 // ── ALPN negotiation cache ────────────────────────────────────
 const alpnCache = new Map(); // host → "h2" | "http/1.1"
-async function negotiateAlpn(host) {
+async function negotiateAlpn(host, verifyUpstream) {
   if (alpnCache.has(host)) return alpnCache.get(host);
   const ip = await resolveTargetIP(host);
   return new Promise((resolve, reject) => {
     const socket = tls.connect({
       host: ip, port: 443, servername: host,
-      ALPNProtocols: ["h2", "http/1.1"], rejectUnauthorized: false,
+      ALPNProtocols: ["h2", "http/1.1"], rejectUnauthorized: verifyUpstream,
     }, () => {
       const proto = socket.alpnProtocol || "http/1.1";
       alpnCache.set(host, proto);
@@ -184,7 +182,7 @@ async function negotiateAlpn(host) {
 }
 
 // HTTP/2 passthrough using node:http2 native
-async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onResponse, dumper) {
+async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onResponse, dumper, verifyUpstream) {
   const targetIP = await resolveTargetIP(targetHost);
   // HTTP/2 pseudo-headers required; strip HTTP/1.1-only headers
   const h2Headers = {};
@@ -203,7 +201,7 @@ async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onRes
     const client = http2.connect(`https://${targetHost}`, {
       createConnection: () => tls.connect({
         host: targetIP, port: 443, servername: targetHost,
-        ALPNProtocols: ["h2"], rejectUnauthorized: false,
+        ALPNProtocols: ["h2"], rejectUnauthorized: verifyUpstream,
       }),
     });
     client.once("error", (e) => {
@@ -256,7 +254,7 @@ async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onRes
 }
 
 // Fallback: raw https.request HTTP/1.1 with custom DNS (bypasses /etc/hosts MITM loop)
-async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onResponse, dumper) {
+async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onResponse, dumper, verifyUpstream) {
   const targetIP = await resolveTargetIP(targetHost);
   const forwardReq = https.request({
     hostname: targetIP,
@@ -265,7 +263,7 @@ async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onRes
     method: req.method,
     headers,
     servername: targetHost,
-    rejectUnauthorized: false
+    rejectUnauthorized: verifyUpstream
   }, (forwardRes) => {
     res.writeHead(forwardRes.statusCode, forwardRes.headers);
     if (dumper) dumper.writeHeader(forwardRes.statusCode, forwardRes.headers);

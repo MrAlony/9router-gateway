@@ -4,7 +4,27 @@ import { MITM_TOOLS } from "../../src/shared/constants/cliTools.js";
 
 // config.js is the CJS MITM bundle module (dependency-isolated for the runtime copy).
 const require = createRequire(import.meta.url);
-const { MODEL_NO_MAP } = require("../../src/mitm/config.js");
+const { MODEL_NO_MAP, blocksInferenceGatewayPassthrough } = require("../../src/mitm/config.js");
+
+describe("Antigravity startup when the inference gateway is required", () => {
+  it.each(["loadCodeAssist", "onboardUser", "fetchAvailableModels", "listExperiments"])(
+    "lets the %s control request reach Antigravity",
+    (action) => {
+      const req = { method: "POST", url: "/v1internal:" + action + "?alt=json" };
+      expect(blocksInferenceGatewayPassthrough("antigravity", req)).toBe(false);
+      expect(blocksInferenceGatewayPassthrough("copilot", req)).toBe(true);
+    },
+  );
+
+  it.each(["generateContent", "streamGenerateContent", "loadCodeAssistExtra", "unknownAction"])(
+    "blocks direct passthrough for the %s request",
+    (action) => {
+      expect(blocksInferenceGatewayPassthrough("antigravity", {
+        method: "POST", url: "/v1internal:" + action,
+      })).toBe(true);
+    },
+  );
+});
 
 // All assertions below are grounded in a live MITM dump capture of Antigravity's
 // streamGenerateContent requests (see AI_JOURNAL): the agent loop sends

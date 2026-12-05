@@ -10,7 +10,7 @@ For example, a compatible local gateway listening on port 19000 and exposing a p
 
     $env:NINEROUTER_INFERENCE_GATEWAY_URL = 'http://127.0.0.1:19000/gateway'
 
-Set the variable before launching 9Router and restart any existing MITM bridge from this instance. Clients continue to use their existing 9Router base URL. Under this setting, MITM mappings target the current local 9Router instance. Requests that the MITM bridge would send directly to the original provider are rejected for recognized inference paths and non-read methods. Some IDE operations that rely on native passthrough may therefore fail.
+Set the variable before launching 9Router and restart any existing MITM bridge from this instance. Clients continue to use their existing 9Router base URL. Under this setting, MITM mappings target the current local 9Router instance. Requests that the MITM bridge would send directly to the original provider are rejected for recognized inference paths and unrecognized non-read methods. Antigravity's account setup, model discovery, and experiment discovery RPCs reach Google's original host over verified TLS. Some IDE operations that rely on native passthrough may still fail.
 
 For Sleev, the documented custom-provider base URL has this shape. The harness ID is part of local configuration, and 9Router appends /v1 or /v1beta itself.
 

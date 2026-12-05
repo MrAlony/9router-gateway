@@ -48,6 +48,21 @@ function isChatRequest(tool, req) {
   return false;
 }
 
+const ANTIGRAVITY_CONTROL_PATHS = new Set([
+  "/v1internal:loadCodeAssist",
+  "/v1internal:onboardUser",
+  "/v1internal:fetchAvailableModels",
+  "/v1internal:listExperiments",
+]);
+
+function blocksInferenceGatewayPassthrough(tool, req) {
+  if (isChatRequest(tool, req)) return true;
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return false;
+  // Antigravity sends account setup and discovery RPCs as POST requests.
+  return !(tool === "antigravity" && req.method === "POST" &&
+    ANTIGRAVITY_CONTROL_PATHS.has((req.url || "").split("?", 1)[0]));
+}
+
 // Synonym map: rawModel from request → canonical alias key in mitmAlias DB
 const MODEL_SYNONYMS = {
   antigravity: {
@@ -197,4 +212,4 @@ function extractModel(url, body) {
   }
 }
 
-module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };
+module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, blocksInferenceGatewayPassthrough, extractModel };
