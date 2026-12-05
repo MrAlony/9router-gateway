@@ -51,8 +51,11 @@ function isChatRequest(tool, req) {
 const ANTIGRAVITY_CONTROL_PATHS = new Set([
   "/v1internal:loadCodeAssist",
   "/v1internal:onboardUser",
+  "/v1internal:fetchUserInfo",
+  "/v1internal:fetchAdminControls",
   "/v1internal:fetchAvailableModels",
   "/v1internal:listExperiments",
+  "/v1internal:retrieveUserQuotaSummary",
 ]);
 
 function blocksInferenceGatewayPassthrough(tool, req) {

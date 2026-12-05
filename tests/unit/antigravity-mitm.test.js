@@ -7,7 +7,10 @@ const require = createRequire(import.meta.url);
 const { MODEL_NO_MAP, blocksInferenceGatewayPassthrough } = require("../../src/mitm/config.js");
 
 describe("Antigravity startup when the inference gateway is required", () => {
-  it.each(["loadCodeAssist", "onboardUser", "fetchAvailableModels", "listExperiments"])(
+  it.each([
+    "loadCodeAssist", "onboardUser", "fetchUserInfo", "fetchAdminControls",
+    "fetchAvailableModels", "listExperiments", "retrieveUserQuotaSummary",
+  ])(
     "lets the %s control request reach Antigravity",
     (action) => {
       const req = { method: "POST", url: "/v1internal:" + action + "?alt=json" };
