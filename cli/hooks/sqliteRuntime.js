@@ -17,9 +17,10 @@ const SQL_JS_VERSION = "1.14.1";
 
 function getDataDir() {
   if (process.env.DATA_DIR) return process.env.DATA_DIR;
+  const name = require("../package.json").name.split("/").at(-1);
   return process.platform === "win32"
-    ? path.join(process.env.APPDATA || os.homedir(), "9router")
-    : path.join(os.homedir(), ".9router");
+    ? path.join(process.env.APPDATA || os.homedir(), name)
+    : path.join(os.homedir(), "." + name);
 }
 
 function getRuntimeDir() {
@@ -172,6 +173,7 @@ function buildEnvWithRuntime(baseEnv = process.env) {
 }
 
 module.exports = {
+  getDataDir,
   ensureSqliteRuntime,
   buildEnvWithRuntime,
   getRuntimeDir,

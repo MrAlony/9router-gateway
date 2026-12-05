@@ -73,7 +73,8 @@ const {
   waitForPortFree,
   waitForPidsExit,
 } = require("./src/cli/utils/launcherProcess");
-const { ensureSqliteRuntime, buildEnvWithRuntime } = require("./hooks/sqliteRuntime");
+const { ensureSqliteRuntime, buildEnvWithRuntime, getDataDir } = require("./hooks/sqliteRuntime");
+if (pkg.name !== "9router") process.env.DATA_DIR = getDataDir();
 const { ensureTrayRuntime } = require("./hooks/trayRuntime");
 const args = process.argv.slice(2);
 
@@ -219,9 +220,7 @@ function compareVersions(a, b) {
 
 // Get app data dir (matches app/src/lib/dataDir.js convention)
 function getAppDataDir() {
-  return process.platform === "win32"
-    ? path.join(process.env.APPDATA || "", "9router")
-    : path.join(os.homedir(), ".9router");
+  return getDataDir();
 }
 
 // Kill PID from file (best-effort, removes file after)
@@ -507,7 +506,7 @@ function checkForUpdate() {
       resolve(version);
     };
 
-    const req = https.get(`https://registry.npmjs.org/${pkg.name}/latest`, { timeout: 3000 }, (res) => {
+    const req = https.get(`https://registry.npmjs.org/${encodeURIComponent(pkg.name)}/latest`, { timeout: 3000 }, (res) => {
       let data = "";
       res.on("data", chunk => data += chunk);
       res.on("end", () => {
@@ -575,7 +574,9 @@ async function stopPreviousInstance(appPort) {
   setImmediate(() => {
     try { killProxyByPidFile(); } catch {}
     try { killTunnelByPidFile(); } catch {}
-    try { killCloudflaredByAppPort(appPort); } catch {}
+    if (pkg.name === "9router") {
+      try { killCloudflaredByAppPort(appPort); } catch {}
+    }
   });
 
   const killed = stopRecordedInstance(readPidRecord(launcherPidFile));
@@ -583,6 +584,7 @@ async function stopPreviousInstance(appPort) {
   if (killed.length > 0) await waitForPidsExit(killed, { timeoutMs: PROCESS_EXIT_WAIT_MS });
 
   if (!(await isPortInUse(appPort))) return;
+  if (pkg.name !== "9router") throw new Error("Port " + appPort + " is already in use");
   await killAllAppProcesses();
   await killProcessOnPort(appPort);
 }
@@ -593,6 +595,10 @@ const updatePromise = checkForUpdate();
 stopPreviousInstance(port).then(() => {
   startupSpinner.stop();
   startServer(updatePromise);
+}).catch((error) => {
+  startupSpinner.stop();
+  console.error(error.message);
+  process.exitCode = 1;
 });
 
 // Show interface selection menu
@@ -818,8 +824,10 @@ function startServer(updatePromise) {
           console.log(`Run this after exit:\n`);
           console.log(`   \x1b[33m${INSTALL_CMD_LATEST}\x1b[0m\n`);
           cleanup();
-          await killAllAppProcesses(port);
-          await killProcessOnPort(port);
+          if (pkg.name === "9router") {
+            await killAllAppProcesses(port);
+            await killProcessOnPort(port);
+          }
           setTimeout(() => process.exit(0), 200);
           return;
         } else if (choice === "web") {

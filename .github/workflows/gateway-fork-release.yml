@@ -1,0 +1,73 @@
+name: Test and publish gateway fork
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+concurrency:
+  group: gateway-fork-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.repository != 'decolua/9router' && vars.GATEWAY_NPM_PACKAGE != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      FORK_PACKAGE: ${{ vars.GATEWAY_NPM_PACKAGE }}
+      NEXT_TELEMETRY_DISABLED: "1"
+      DATA_DIR: ${{ github.workspace }}/.scratch/build-data
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Merge the latest official release
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FORK_PACKAGE" =~ ^@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$ ]]
+          version="$(npm view 9router dist-tags.latest)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$(npm view "$FORK_PACKAGE@$version" version 2>/dev/null || true)" == "$version" ]]; then
+            echo "Version $version already published"
+            exit 0
+          fi
+          git fetch --no-tags https://github.com/decolua/9router.git \
+            "refs/tags/v$version:refs/upstream/gateway-release"
+          git -c user.name="9Router fork build" -c user.email="actions@users.noreply.github.com" \
+            merge --no-edit refs/upstream/gateway-release
+          test "$(node -p "require('./cli/package.json').version")" = "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build and verify the fork package
+        if: steps.upstream.outputs.version != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix cli pkg set "name=$FORK_PACKAGE" "bin.9router-gateway=./cli.js"
+          npm --prefix cli pkg delete bin.9router
+          npm install --no-audit --no-fund --no-package-lock
+          npm --prefix cli install --ignore-scripts --no-audit --no-fund --no-package-lock
+          node --test tests/unit/inference-gateway.test.mjs
+          npm --prefix cli run build
+          mkdir -p .scratch/package .scratch/unpacked
+          npm pack ./cli --pack-destination .scratch/package --ignore-scripts
+          tar -xzf .scratch/package/*.tgz -C .scratch/unpacked
+          node tests/inference-gateway-smoke.mjs .scratch/unpacked/package/app
+      - name: Publish the tested package
+        if: steps.upstream.outputs.version != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GATEWAY_NPM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm publish .scratch/package/*.tgz --access public
