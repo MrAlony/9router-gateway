@@ -124,6 +124,15 @@ function getMappedModel(tool, model) {
  * Also tees full stream into a dump file when ENABLE_FILE_LOG is on.
  */
 async function passthrough(req, res, bodyBuffer, onResponse) {
+  const gatewayRequired = process.env.NINEROUTER_GATEWAY_REQUIRED === "1" ||
+    Boolean(process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim());
+  const detectedTool = getToolForHost(req.headers.host);
+  if (gatewayRequired && ((detectedTool && isChatRequest(detectedTool, req)) ||
+      !["GET", "HEAD", "OPTIONS"].includes(req.method))) {
+    res.writeHead(503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Map this request to a 9Router model to use the inference gateway", type: "inference_gateway_required" } }));
+    return;
+  }
   const originalHost = (req.headers.host || TARGET_HOSTS[0]).split(":")[0];
   // Only rewrite host for chat endpoints — daily-cloudcode-pa rejects auth/login requests
   const isChatEndpoint = req.url.includes(":generateContent") || req.url.includes(":streamGenerateContent");

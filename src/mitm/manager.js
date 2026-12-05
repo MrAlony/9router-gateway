@@ -25,6 +25,13 @@ function shellQuoteSingle(str) {
 }
 
 async function resolveMitmRouterBaseUrl() {
+  if (process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim()) {
+    const port = Number(process.env.PORT || 20128);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("Invalid 9Router listening port for the inference gateway");
+    }
+    return "http://127.0.0.1:" + port;
+  }
   if (!_getSettings) return DEFAULT_MITM_ROUTER_BASE;
   try {
     const s = await _getSettings();
@@ -623,8 +630,10 @@ async function startServer(apiKey, sudoPassword, forceKillPort443 = false) {
     // instead of /root when sudo resets the environment.
     const inlineCmd = [
       `HOME=${shellQuoteSingle(os.homedir())}`,
+      `DATA_DIR=${shellQuoteSingle(DATA_DIR)}`,
       `ROUTER_API_KEY=${shellQuoteSingle(apiKey)}`,
       `MITM_ROUTER_BASE=${shellQuoteSingle(mitmRouterBase)}`,
+      `NINEROUTER_GATEWAY_REQUIRED=${process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim() ? "1" : "0"}`,
       "NODE_ENV=production",
       shellQuoteSingle(process.execPath),
       shellQuoteSingle(effectiveServerPath),

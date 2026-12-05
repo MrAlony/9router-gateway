@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+
+async function listen(handler) {
+  const server = createServer(handler);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { server, url: "http://127.0.0.1:" + server.address().port };
+}
+
+const scratch = resolve(".scratch");
+await mkdir(scratch, { recursive: true });
+const dataDir = await mkdtemp(join(scratch, "gateway-smoke-"));
+const reservation = await listen(() => {});
+const port = reservation.server.address().port;
+const router = reservation.url;
+await new Promise((resolve) => reservation.server.close(resolve));
+const calls = [];
+const providerCalls = [];
+const provider = await listen(async (req, res) => {
+  if (req.method === "GET") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ object: "list", data: [{ id: "future-model", object: "model" }] }));
+    return;
+  }
+  const body = await new Response(Readable.toWeb(req)).json();
+  providerCalls.push(body);
+  const chunk = { id: "test", object: "chat.completion.chunk", created: 1, model: body.model, choices: [
+    { index: 0, delta: { role: "assistant", content: "gateway verified" }, finish_reason: null },
+  ] };
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.write("data: " + JSON.stringify(chunk) + "\n\n");
+  res.end("data: [DONE]\n\n");
+});
+
+const gateway = await listen(async (req, res) => {
+  try {
+    const body = await new Response(Readable.toWeb(req)).json();
+    calls.push({ url: req.url, model: body.model, auth: req.headers.authorization });
+    body.messages[0].content += " (processed)";
+    const result = await fetch(router + req.url.replace(/^\/gateway/, ""), {
+      method: req.method,
+      headers: { "content-type": "application/json", authorization: req.headers.authorization },
+      body: JSON.stringify(body),
+    });
+    res.writeHead(result.status, { "content-type": result.headers.get("content-type") || "application/json" });
+    if (result.body) Readable.fromWeb(result.body).pipe(res);
+    else res.end();
+  } catch (error) {
+    res.writeHead(500).end(error.message);
+  }
+});
+
+const password = randomUUID();
+const child = spawn(process.execPath, ["custom-server.js", "--port", String(port), "--hostname", "127.0.0.1"], {
+  cwd: resolve(process.argv[2] || ".next/standalone"),
+  env: {
+    ...process.env, HOSTNAME: "127.0.0.1", PORT: String(port), DATA_DIR: dataDir, INITIAL_PASSWORD: password,
+    NINEROUTER_INFERENCE_GATEWAY_URL: gateway.url + "/gateway",
+    NEXT_TELEMETRY_DISABLED: "1",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let log = "";
+child.stdout.on("data", (chunk) => { log += chunk; });
+child.stderr.on("data", (chunk) => { log += chunk; });
+
+let mitm;
+try {
+  let ready = false;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (child.exitCode !== null) break;
+    const status = await fetch(router + "/api/health", { signal: AbortSignal.timeout(1000) }).catch(() => null);
+    if (status?.ok) { ready = true; break; }
+    await delay(250);
+  }
+  assert.ok(ready, "The isolated standalone server did not start");
+
+  const login = await fetch(router + "/api/auth/login", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }),
+  });
+  assert.equal(login.status, 200, await login.clone().text());
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  async function configure(path, body, method = "POST") {
+    const response = await fetch(router + "/api/" + path, {
+      method, headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.ok(response.ok, await response.clone().text());
+    return response.json();
+  }
+  const { key } = await configure("keys", { name: "Smoke test" });
+  const { node } = await configure("provider-nodes", {
+    name: "Gateway smoke provider", prefix: "smoke", apiType: "chat", baseUrl: provider.url + "/v1",
+  });
+  await configure("providers", { provider: node.id, name: "Smoke", apiKey: "mock-provider-key" });
+  const alias = "added-after-start";
+  await configure("models/alias", { model: node.id + "/future-model", alias }, "PUT");
+
+  const body = { model: alias, stream: true, messages: [{ role: "user", content: "hello" }] };
+  async function call(base, path, payload = body) {
+    return fetch(base + path, {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(15_000),
+    });
+  }
+  const direct = await call(router, "/api/v1/chat/completions");
+  assert.equal(direct.status, 200, await direct.clone().text());
+  assert.match(direct.headers.get("content-type"), /text\/event-stream/);
+  assert.match(await direct.text(), /gateway verified/);
+  assert.equal(calls[0].model, alias);
+  assert.notEqual(calls[0].auth, "Bearer " + key);
+  assert.equal(providerCalls[0].model, "future-model");
+  assert.equal(providerCalls[0].messages[0].content, "hello (processed)");
+
+  process.env.DATA_DIR = dataDir;
+  process.env.MITM_ROUTER_BASE = router;
+  process.env.ROUTER_API_KEY = key;
+  const require = createRequire(import.meta.url);
+  const { intercept } = require("../src/mitm/handlers/copilot.js");
+  mitm = await listen(async (req, res) => {
+    const raw = await new Response(Readable.toWeb(req)).arrayBuffer();
+    await intercept(req, res, Buffer.from(raw), alias);
+  });
+  const mapped = await call(mitm.url, "/chat/completions", { ...body, model: "client-model-slot" });
+  assert.equal(mapped.status, 200, await mapped.clone().text());
+  assert.match(await mapped.text(), /gateway verified/);
+  assert.equal(calls[1].model, alias);
+  assert.equal(providerCalls.length, 2);
+
+  await new Promise((resolve) => gateway.server.close(resolve));
+  for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
+    const response = await call(base, path);
+    assert.equal(response.status, 502, await response.clone().text());
+    await response.body.cancel();
+  }
+  assert.equal(providerCalls.length, 2, "Requests must stop before the model provider when the gateway is down");
+  const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
+  assert.equal(discovery.status, 200);
+  await discovery.body.cancel();
+  console.log("Standalone API, post-start alias, streaming transform, mapped MITM and fail-closed checks passed");
+} catch (error) {
+  console.error({ gatewayCalls: calls.length, providerCalls: providerCalls.length });
+  console.error(log);
+  throw error;
+} finally {
+  for (const fixture of [gateway, provider, mitm]) {
+    fixture?.server.close();
+    fixture?.server.closeAllConnections();
+  }
+  child.kill();
+}

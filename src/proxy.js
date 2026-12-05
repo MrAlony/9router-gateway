@@ -1,4 +1,6 @@
-import { proxy as dashboardProxy, isAuthenticated } from "./dashboardGuard";
+import { proxy as dashboardProxy, isAuthenticated, isLocalRequest } from "./dashboardGuard";
+import { NextResponse } from "next/server";
+import { forwardThroughGateway, inferencePath, takeGatewayReturn } from "./lib/network/inferenceGateway.mjs";
 import {
   sessionFromRequest,
   isAccountProxyPath,
@@ -11,6 +13,25 @@ import {
 } from "./lib/mimoLoginSession";
 
 export default async function proxy(request) {
+  const gateway = process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim();
+  if (gateway) {
+    if (request.method === "POST" && request.nextUrl.pathname === "/api/translator/send") {
+      return Response.json({ error: "Use the inference API to send requests through the configured gateway" }, { status: 503 });
+    }
+    const path = inferencePath(request.nextUrl.pathname, request.method);
+    if (path) {
+      const returned = isLocalRequest(request) && takeGatewayReturn(request);
+      if (returned) return NextResponse.next({ request: { headers: returned } });
+      if (request.headers.get("authorization")?.startsWith("Bearer 9rg-") ||
+          request.headers.get("x-api-key")?.startsWith("9rg-") ||
+          request.headers.get("x-goog-api-key")?.startsWith("9rg-")) {
+        return Response.json({ error: "Invalid inference gateway return" }, { status: 401 });
+      }
+      const auth = await dashboardProxy(request);
+      if (!auth.headers.has("x-middleware-next")) return auth;
+      return forwardThroughGateway(request, path, gateway);
+    }
+  }
   // Xiaomi account session-login proxy (src/lib/mimoLoginSession.js).
   // Session state (region + accumulated cookie jar) travels in the httpOnly
   // 9r_mimo_login cookie — route handlers and this proxy run in separate
