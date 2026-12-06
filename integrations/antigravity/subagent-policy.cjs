@@ -22,7 +22,12 @@ function decision({ toolCall } = {}, policy) {
   if (!["flash", "flash_lite", "pro", "inherit"].includes(policy.workerTier)) {
     return { decision: "deny", reason: "Choose a valid workerTier in the Antigravity policy." };
   }
-  return { decision: "allow", overwrite: { Model: policy.workerTier } };
+  const overwrite = { Model: policy.workerTier };
+  const prompt = argument(toolCall?.args?.Prompt);
+  if (typeof prompt === "string" && prompt.trim()) {
+    overwrite.Prompt = prompt + "\n\nWhen the assignment is complete, send at most one completion report to the parent. After a successful completion report, give a short nonempty final reply and stop.";
+  }
+  return { decision: "allow", overwrite };
 }
 
 if (require.main === module) {

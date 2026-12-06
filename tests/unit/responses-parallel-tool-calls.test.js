@@ -10,6 +10,27 @@ import { clampResponsesCallId, coerceResponsesOutput, MAX_RESPONSES_CALL_ID_LEN 
 import { initState, translateResponse } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 
+describe("terminal Responses text", () => {
+  const meta = { item_id: "msg_worker", output_index: 0, content_index: 0 };
+  const completed = (text) => ({
+    type: "response.completed",
+    response: { output: [{ id: meta.item_id, type: "message", content: [{ type: "output_text", text }] }] },
+  });
+
+  it("preserves a worker reply carried only in response.completed", () => {
+    const out = translateResponse(FORMATS.OPENAI_RESPONSES, FORMATS.ANTIGRAVITY, completed("hey"), initState(FORMATS.ANTIGRAVITY));
+    expect(out[0].response.candidates[0].content.parts).toEqual([{ text: "hey" }]);
+  });
+
+  it("recovers the missing suffix without replaying previously streamed text", () => {
+    const state = {};
+    const chunk = (type, data) => openaiResponsesToOpenAIResponse({ type, ...meta, ...data }, state);
+    expect(chunk("response.output_text.delta", { delta: "he" }).choices[0].delta.content).toBe("he");
+    expect(chunk("response.output_text.done", { text: "hey" }).choices[0].delta.content).toBe("y");
+    expect(openaiResponsesToOpenAIResponse(completed("hey"), state).choices[0].delta.content).toBeUndefined();
+  });
+});
+
 const added = (id, call_id, name, type = "function_call") => ({
   type: "response.output_item.added",
   item: { id, type, call_id, name, arguments: "" },

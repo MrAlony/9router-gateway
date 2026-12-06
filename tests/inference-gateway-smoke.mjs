@@ -33,6 +33,16 @@ const provider = await listen(async (req, res) => {
   }
   const body = await new Response(Readable.toWeb(req)).json();
   providerCalls.push(body);
+  if (req.url === "/v1/responses") {
+    const event = { type: "response.completed", response: { output: [{
+      id: "msg_worker",
+      type: "message",
+      content: [{ type: "output_text", text: "worker completed" }],
+    }] } };
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end("event: response.completed\ndata: " + JSON.stringify(event) + "\n\n");
+    return;
+  }
   const chunk = { id: "test", object: "chat.completion.chunk", created: 1, model: body.model, choices: [
     { index: 0, delta: { role: "assistant", content: "gateway verified" }, finish_reason: null },
   ] };
@@ -171,6 +181,20 @@ try {
   assert.equal(providerCalls[5].tools[0].function.parameters.properties.items.maxItems, 12);
   assert.equal(providerCalls[5].tools[0].function.parameters.properties.items.items.type, "integer");
 
+  const { node: workerProvider } = await configure("provider-nodes", {
+    name: "Worker Responses smoke provider", prefix: "worker", apiType: "responses", baseUrl: provider.url + "/v1",
+  });
+  await configure("providers", { provider: workerProvider.id, name: "Worker smoke", apiKey: "mock-worker-key" });
+  const worker = await call(router, "/v1/chat/completions", {
+    model: workerProvider.id + "/worker-model",
+    userAgent: "antigravity",
+    stream: true,
+    request: { contents: [{ role: "user", parts: [{ text: "Worker finish test" }] }] },
+  });
+  const workerReply = await worker.text();
+  assert.equal(worker.status, 200, workerReply);
+  assert.match(workerReply, /worker completed/);
+
   if (gateway) {
     await new Promise((resolve) => gateway.server.close(resolve));
     for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
@@ -178,7 +202,7 @@ try {
       assert.equal(response.status, 502, await response.clone().text());
       await response.body.cancel();
     }
-    assert.equal(providerCalls.length, 6, "Requests must stop before the model provider when the gateway is down");
+    assert.equal(providerCalls.length, 7, "Requests must stop before the model provider when the gateway is down");
   }
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);

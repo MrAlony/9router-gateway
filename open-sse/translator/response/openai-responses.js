@@ -503,6 +503,29 @@ function computeFinishReason(state) {
     : OPENAI_FINISH.STOP;
 }
 
+function readResponseText(state, event, text, isDelta) {
+  if (typeof text !== "string" || !text) return "";
+  state.responseTextParts ??= new Map();
+  const item = event.item_id || event.output_index || 0;
+  const key = item + ":" + (event.content_index ?? 0);
+  const emitted = state.responseTextParts.get(key) || "";
+  if (isDelta) {
+    state.responseTextParts.set(key, emitted + text);
+    return text;
+  }
+  if (!text.startsWith(emitted)) return "";
+  state.responseTextParts.set(key, text);
+  return text.slice(emitted.length);
+}
+
+function readCompletedMessage(state, item, outputIndex) {
+  if (item?.type !== RESPONSES_ITEM.MESSAGE) return "";
+  return (item.content || []).map((part, contentIndex) =>
+    part?.type === RESPONSES_ITEM.OUTPUT_TEXT ? readResponseText(state, {
+      item_id: item.id, output_index: outputIndex, content_index: contentIndex,
+    }, part.text, false) : "").join("");
+}
+
 /**
  * Translate OpenAI Responses API chunk to OpenAI Chat Completions format
  * This is for when Codex returns data and we need to send it to an OpenAI-compatible client
@@ -550,20 +573,17 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
     state.respToolArgsEmitted ??= new Set();
   }
 
-  // Text content delta
-  if (eventType === "response.output_text.delta") {
-    const delta = data.delta || "";
-    if (!delta) return null;
-
+  // Some Responses streams send the visible text only on a terminal event.
+  if (eventType === "response.output_text.delta" || eventType === "response.output_text.done" ||
+      (eventType === "response.output_item.done" && data.item?.type === RESPONSES_ITEM.MESSAGE)) {
+    const content = eventType === "response.output_item.done"
+      ? readCompletedMessage(state, data.item, data.output_index)
+      : readResponseText(state, data, data.delta || data.text, eventType === "response.output_text.delta");
+    if (!content) return null;
     return buildChunk(
       { id: state.chatId, created: state.created, model: state.model || MODEL_FALLBACK },
-      { content: delta }
+      { content }
     );
-  }
-
-  // Text content done (ignore, we handle via delta)
-  if (eventType === "response.output_text.done") {
-    return null;
   }
 
   // Function call started (standard function_call or custom_tool_call).
@@ -649,13 +669,15 @@ export function openaiResponsesToOpenAIResponse(chunk, state) {
     
     if (!state.finishReasonSent) {
       const finishReason = computeFinishReason(state);
+      const content = (data.response?.output || []).map((item, index) =>
+        readCompletedMessage(state, item, index)).join("");
 
       state.finishReasonSent = true;
       state.finishReason = finishReason; // Mark for usage injection in stream.js
       
       const finalChunk = buildChunk(
         { id: state.chatId, created: state.created, model: state.model || MODEL_FALLBACK },
-        {},
+        content ? { content } : {},
         finishReason
       );
 
