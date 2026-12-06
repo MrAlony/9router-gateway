@@ -4,6 +4,7 @@ import "./registerAll.js";
 import { translateRequest, translateResponse, initState } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 import { AntigravityExecutor } from "../../open-sse/executors/antigravity.js";
+import { CodexExecutor } from "../../open-sse/executors/codex.js";
 import { openaiToAntigravityRequest } from "../../open-sse/translator/request/openai-to-gemini.js";
 import { ANTIGRAVITY_DEFAULT_SYSTEM } from "../../open-sse/config/appConstants.js";
 
@@ -11,6 +12,21 @@ const AG2O = (req) =>
   translateRequest(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, "m", { request: req }, true, null, null);
 
 describe("Antigravity tool schema translation for Codex", () => {
+  it("sends Luna xhigh to Codex even if Antigravity sends a different thinking budget", () => {
+    const model = "gpt-6-luna";
+    const output = translateRequest(FORMATS.ANTIGRAVITY, FORMATS.OPENAI_RESPONSES, model + "(xhigh)", {
+      request: {
+        generationConfig: { thinkingConfig: { thinkingBudget: 512 } },
+        contents: [{ role: "user", parts: [{ text: "probe" }] }],
+      },
+    }, true, null, "codex");
+    output.model = model;
+    const executor = new CodexExecutor();
+    executor.transformRequest(model, output, true, { connectionId: "worker-test", providerSpecificData: {} });
+    expect(output.model).toBe(model);
+    expect(output.reasoning.effort).toBe("xhigh");
+  });
+
   it("keeps nested count bounds numeric and leaves property names and literal values unchanged", () => {
     const original = {
       type: 6,

@@ -49,4 +49,6 @@ The optional Antigravity PreToolUse hook in integrations/antigravity/subagent-po
 
 Set subagentsEnabled to false to block worker launches. Add a name such as research to disabledTypes to block that worker type. Set browserEnabled to true to permit browser launches and browser tool calls. The default workerTier of flash reserves the Antigravity Flash mappings for the configured worker model. Set those mappings to the desired 9Router model. If a main conversation also selects a reserved Flash slot, it uses the same mapping. Other main model slots retain their own mappings.
 
+Antigravity 2.38 sent a worker launched with the flash tier as gemini-4-hydrogen-tiered-high. Map that exact ID in the Antigravity MITM alias settings as well. The generic dashboard may only show the standard model slots, but the Antigravity alias API stores explicit wire IDs alongside them. Set the target to cx/gpt-6-luna(xhigh) to override the worker's incoming thinking configuration and send reasoning.effort xhigh to Codex.
+
 See [Antigravity hooks](https://antigravity.google/docs/hooks/) for the global configuration location and the PreToolUse matcher.
