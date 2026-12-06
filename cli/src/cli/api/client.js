@@ -361,6 +361,14 @@ async function deleteCombo(id) {
 // CLI TOOLS API
 // ============================================================================
 
+function getMitmMappings(tool) {
+  return makeRequest("GET", "/api/cli-tools/antigravity-mitm/alias?tool=" + encodeURIComponent(tool));
+}
+
+function saveMitmMappings(tool, mappings) {
+  return makeRequest("PUT", "/api/cli-tools/antigravity-mitm/alias", { tool, mappings });
+}
+
 /**
  * Get CLI tool settings
  * @param {string} tool - Tool name: claude | codex | droid | openclaw
@@ -541,6 +549,8 @@ module.exports = {
   deleteCombo,
   
   // CLI Tools
+  getMitmMappings,
+  saveMitmMappings,
   getCliToolSettings,
   applyCliToolSettings,
   resetCliToolSettings,

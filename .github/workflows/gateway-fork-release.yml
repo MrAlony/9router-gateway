@@ -57,7 +57,11 @@ jobs:
           npm --prefix cli pkg delete bin.9router
           npm install --no-audit --no-fund --no-package-lock
           npm --prefix cli install --ignore-scripts --no-audit --no-fund --no-package-lock
+          npm --prefix tests install --no-audit --no-fund --no-package-lock
           node --test tests/unit/inference-gateway.test.mjs
+          node tests/node_modules/vitest/vitest.mjs run --config tests/vitest.config.js \
+            tests/translator/bugs-antigravity.test.js tests/unit/antigravity-mitm.test.js \
+            tests/unit/responses-parallel-tool-calls.test.js
           npm --prefix cli run build
           mkdir -p .scratch/package .scratch/unpacked
           npm pack ./cli --pack-destination .scratch/package --ignore-scripts

@@ -45,7 +45,11 @@ The live test covers streaming Chat Completions, Responses, Anthropic Messages, 
 
 ## Antigravity worker policy
 
-The optional Antigravity PreToolUse hook in integrations/antigravity/subagent-policy.cjs controls tool-driven subagent launches before the request reaches 9Router. Put the hook in Antigravity's global hooks.json and point it at a local copy of subagent-policy.example.json. The policy file is read on each launch.
+The optional Antigravity PreToolUse hook in integrations/antigravity/subagent-policy.cjs controls tool-driven subagent launches before the request reaches 9Router. With the fork running and Antigravity DNS enabled, run the setup command from this checkout. This example uses PowerShell and the default data directory for the 9router-gateway package.
+
+    node integrations/antigravity/setup-workers.cjs --data-dir "$env:APPDATA\9router-gateway" --worker-model "cx/gpt-6-luna(xhigh)" --map-hydrogen-xhigh
+
+The command registers the global hook, preserves existing policy choices, and configures the worker mappings in the running fork. Choose a worker model locally. Omit --map-hydrogen-xhigh to leave the visible XHigh slot at its existing mapping. The policy file is read on each worker launch.
 
 Set subagentsEnabled to false to block worker launches. Add a name such as research to disabledTypes to block that worker type. Set browserEnabled to true to permit browser launches and browser tool calls. The default workerTier of flash reserves the Antigravity Flash mappings for the configured worker model. Set those mappings to the desired 9Router model. If a main conversation also selects a reserved Flash slot, it uses the same mapping. Other main model slots retain their own mappings.
 
