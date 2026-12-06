@@ -704,11 +704,12 @@ function startServer(updatePromise) {
     isCleaningUp = true;
     bootSpinner.stop();
     removePidRecordIfOwner(launcherPidFile, process.pid);
+    let trayStopped;
     try {
       // Kill tray if running
       try {
         const { killTray } = require("./src/cli/tray/tray");
-        killTray();
+        trayStopped = killTray();
       } catch (e) { }
       // Kill MIT server (privileged process) via PID file
       killProxyByPidFile();
@@ -721,6 +722,7 @@ function startServer(updatePromise) {
       // Also try to kill process group
       process.kill(-server.pid, "SIGKILL");
     } catch (e) { }
+    return trayStopped;
   }
 
   // Suppress all errors during shutdown (systray lib throws JSON parse errors)
@@ -731,24 +733,24 @@ function startServer(updatePromise) {
   });
 
   // Handle all exit scenarios
-  process.on("SIGINT", () => {
+  process.on("SIGINT", async () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
     console.log("\nExiting...");
-    cleanup();
-    setTimeout(() => process.exit(0), 100);
+    await cleanup();
+    process.exit(0);
   });
-  process.on("SIGTERM", () => {
+  process.on("SIGTERM", async () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    cleanup();
-    setTimeout(() => process.exit(0), 100);
+    await cleanup();
+    process.exit(0);
   });
-  process.on("SIGHUP", () => {
+  process.on("SIGHUP", async () => {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    cleanup();
-    setTimeout(() => process.exit(0), 100);
+    await cleanup();
+    process.exit(0);
   });
 
   // Initialize tray icon (runs alongside TUI)
@@ -757,11 +759,11 @@ function startServer(updatePromise) {
       const { initTray } = require("./src/cli/tray/tray");
       initTray({
         port,
-        onQuit: () => {
+        onQuit: async () => {
           isShuttingDown = true;
           console.log("\n👋 Shutting down from tray...");
-          cleanup();
-          setTimeout(() => process.exit(0), 100);
+          await cleanup();
+          process.exit(0);
         },
         onOpenDashboard: () => openBrowser(url),
         ...callbacks
@@ -771,6 +773,8 @@ function startServer(updatePromise) {
       if (typeof callbacks.onError === "function") callbacks.onError(err);
     }
   };
+
+  attachServerEvents();
 
   // Tray-only mode: no TUI, just tray icon
   if (trayMode) {
@@ -823,7 +827,7 @@ function startServer(updatePromise) {
           console.log(`\n⬆  Update v${pkg.version} → v${latestVersion}\n`);
           console.log(`Run this after exit:\n`);
           console.log(`   \x1b[33m${INSTALL_CMD_LATEST}\x1b[0m\n`);
-          cleanup();
+          await cleanup();
           if (pkg.name === "9router") {
             await killAllAppProcesses(port);
             await killProcessOnPort(port);
@@ -865,6 +869,8 @@ function startServer(updatePromise) {
             return;
           }
 
+          isShuttingDown = true;
+          await cleanup();
           // Windows/Linux: spawn detached bgProcess (systray works fine in child)
           console.log(`\n⏳ Starting background process... (tray icon will appear in ~3s)`);
 
@@ -880,19 +886,17 @@ function startServer(updatePromise) {
           console.log(`   Server: http://${displayHost}:${port}`);
           console.log(`\n💡 You can close this terminal. Right-click tray icon to quit.\n`);
 
-          // cleanup() kills server so bgProcess can claim the port fresh
-          cleanup();
           process.exit(0);
         } else if (choice === "exit") {
           isShuttingDown = true;
           console.log("\nExiting...");
-          cleanup();
-          setTimeout(() => process.exit(0), 100);
+          await cleanup();
+          process.exit(0);
         }
       }
     } catch (err) {
       console.error("Error:", err.message);
-      cleanup();
+      await cleanup();
       process.exit(1);
     }
   });
@@ -904,9 +908,12 @@ function startServer(updatePromise) {
       else { cleanup(); process.exit(1); }
     });
 
-    server.on("close", (code) => {
-      if (isShuttingDown || code === 0) {
-        process.exit(code || 0);
+    server.on("close", async (code) => {
+      if (isShuttingDown) return;
+      if (code === 0) {
+        isShuttingDown = true;
+        await cleanup();
+        process.exit(0);
         return;
       }
       tryRestart(code);
@@ -944,10 +951,10 @@ function startServer(updatePromise) {
     }
 
     setTimeout(() => {
+      if (isShuttingDown) return;
       server = spawnServer();
       attachServerEvents();
     }, delay);
   }
 
-  attachServerEvents();
 }

@@ -1,6 +1,9 @@
 const { exec, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { name: packageName } = require("../../../package.json");
+
+const trayName = packageName === "9router" ? "9Router" : packageName.split("/").pop();
 
 let trayInstance = null;
 let isWinTray = false;
@@ -66,7 +69,7 @@ function initTray(options) {
  */
 function buildMenuItems(port, autostartEnabled) {
   return [
-    { title: `9Router (Port ${port})`, tooltip: "Server is running", enabled: false },
+    { title: `${trayName} (Port ${port})`, tooltip: "Server is running", enabled: false },
     { title: "Open Dashboard", tooltip: "Open in browser", enabled: true },
     {
       title: autostartEnabled ? "✓ Auto-start Enabled" : "Enable Auto-start",
@@ -111,8 +114,7 @@ function handleClick(index, options, onAutostartToggle) {
   } else if (index === MENU_INDEX.QUIT) {
     console.log("\n👋 Shutting down...");
     if (onQuit) onQuit();
-    killTray();
-    setTimeout(() => process.exit(0), 500);
+    else killTray().then(() => process.exit(0));
   }
 }
 
@@ -129,7 +131,7 @@ function initWindowsTray(options) {
 
     trayInstance = initWinTray({
       iconPath,
-      tooltip: `9Router - Port ${port}`,
+      tooltip: `${trayName} - Port ${port}`,
       items,
       onClick: (index) => {
         handleClick(index, options, (newEnabled) => {
@@ -265,7 +267,7 @@ function initUnixTray(options) {
       // because template mode only uses the alpha channel.
       isTemplateIcon: false,
       title: "",
-      tooltip: `9Router - Port ${port}`,
+      tooltip: `${trayName} - Port ${port}`,
       items
     };
 
@@ -338,8 +340,7 @@ function killTray() {
   if (!instance) return Promise.resolve();
 
   if (wasWin) {
-    try { instance.kill(); } catch (e) {}
-    return Promise.resolve();
+    return instance.kill();
   }
 
   // Unix: get the Go tray child process handle.

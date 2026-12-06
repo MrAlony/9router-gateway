@@ -99,13 +99,20 @@ function Set-Tooltip($text) {
   $script:notifyIcon.Text = $text
 }
 
-# Background reader thread polls stdin via timer on UI thread
+# Read stdin asynchronously so the menu stays responsive while the pipe is idle.
+$script:inputReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [Console]::InputEncoding)
+$script:pendingLine = $script:inputReader.ReadLineAsync()
 $script:timer = New-Object System.Windows.Forms.Timer
 $script:timer.Interval = 100
 $script:timer.Add_Tick({
   try {
-    while ([Console]::In.Peek() -ne -1) {
-      $line = [Console]::In.ReadLine()
+    while ($script:pendingLine.IsCompleted) {
+      $line = $script:pendingLine.GetAwaiter().GetResult()
+      if ($null -eq $line) {
+        [System.Windows.Forms.Application]::Exit()
+        return
+      }
+      $script:pendingLine = $script:inputReader.ReadLineAsync()
       if ([string]::IsNullOrWhiteSpace($line)) { continue }
       $cmd = $line | ConvertFrom-Json
       switch ($cmd.action) {
@@ -114,9 +121,8 @@ $script:timer.Add_Tick({
         "set-tooltip" { Set-Tooltip $cmd.text }
         "ready"       { Write-Event @{ type = "ready" } }
         "kill"        {
-          $script:notifyIcon.Visible = $false
-          $script:notifyIcon.Dispose()
           [System.Windows.Forms.Application]::Exit()
+          return
         }
       }
     }
@@ -127,4 +133,11 @@ $script:timer.Add_Tick({
 $script:timer.Start()
 
 Write-Event @{ type = "started" }
-[System.Windows.Forms.Application]::Run()
+try {
+  [System.Windows.Forms.Application]::Run()
+} finally {
+  $script:timer.Dispose()
+  $script:notifyIcon.Visible = $false
+  $script:notifyIcon.Dispose()
+  $script:menu.Dispose()
+}
