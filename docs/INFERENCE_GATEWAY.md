@@ -42,3 +42,11 @@ To test with a running local Sleev gateway and an isolated mock model provider, 
     node tests/inference-gateway-smoke.mjs cli/app
 
 The live test covers streaming Chat Completions, Responses, Anthropic Messages, Gemini, and the mapped MITM handler. It leaves Sleev running. The default simulated-gateway test checks that inference stops if the gateway goes offline.
+
+## Antigravity worker policy
+
+The optional Antigravity PreToolUse hook in integrations/antigravity/subagent-policy.cjs controls tool-driven subagent launches before the request reaches 9Router. Put the hook in Antigravity's global hooks.json and point it at a local copy of subagent-policy.example.json. The policy file is read on each launch.
+
+Set subagentsEnabled to false to block worker launches. Add a name such as research to disabledTypes to block that worker type. Set browserEnabled to true to permit browser launches and browser tool calls. The default workerTier of flash reserves the Antigravity Flash mappings for the configured worker model. Set those mappings to the desired 9Router model. If a main conversation also selects a reserved Flash slot, it uses the same mapping. Other main model slots retain their own mappings.
+
+See [Antigravity hooks](https://antigravity.google/docs/hooks/) for the global configuration location and the PreToolUse matcher.

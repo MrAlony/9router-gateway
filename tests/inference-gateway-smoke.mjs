@@ -160,7 +160,7 @@ try {
         name: "list_items",
         parameters: {
           type: "OBJECT",
-          properties: { items: { type: "ARRAY", maxItems: "12", items: { type: "STRING" } } },
+          properties: { items: { type: "ARRAY", maxItems: "12", items: { type: 3 } } },
         },
       }] }],
     },
@@ -169,6 +169,7 @@ try {
   assert.equal(agent.status, 200, agentReply);
   assert.match(agentReply, /gateway verified/);
   assert.equal(providerCalls[5].tools[0].function.parameters.properties.items.maxItems, 12);
+  assert.equal(providerCalls[5].tools[0].function.parameters.properties.items.items.type, "integer");
 
   if (gateway) {
     await new Promise((resolve) => gateway.server.close(resolve));

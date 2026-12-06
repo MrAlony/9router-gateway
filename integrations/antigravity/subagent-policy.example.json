@@ -1,0 +1,6 @@
+{
+  "subagentsEnabled": true,
+  "browserEnabled": false,
+  "disabledTypes": [],
+  "workerTier": "flash"
+}

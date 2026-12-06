@@ -13,11 +13,11 @@ const AG2O = (req) =>
 describe("Antigravity tool schema translation for Codex", () => {
   it("keeps nested count bounds numeric and leaves property names and literal values unchanged", () => {
     const original = {
-      type: "OBJECT",
+      type: 6,
       properties: {
         maxItems: {
-          type: "ARRAY", maxItems: "12", minItems: "0",
-          items: { anyOf: [{ type: "STRING", maxLength: "20", enum: ["12"] }] },
+          type: 5, maxItems: "12", minItems: "0",
+          items: { anyOf: [{ type: "STRING", maxLength: "20", enum: ["12"] }, { type: 3 }] },
         },
       },
     };
@@ -28,9 +28,10 @@ describe("Antigravity tool schema translation for Codex", () => {
       },
     }, true, null, "codex");
 
+    expect(output.tools[0].parameters.type).toBe("object");
     expect(output.tools[0].parameters.properties.maxItems).toEqual({
       type: "array", maxItems: 12, minItems: 0,
-      items: { anyOf: [{ type: "string", maxLength: 20, enum: ["12"] }] },
+      items: { anyOf: [{ type: "string", maxLength: 20, enum: ["12"] }, { type: "integer" }] },
     });
     expect(original.properties.maxItems.maxItems).toBe("12");
   });

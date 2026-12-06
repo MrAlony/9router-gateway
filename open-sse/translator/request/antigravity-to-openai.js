@@ -86,6 +86,8 @@ export function antigravityToOpenAIRequest(model, body, stream) {
 }
 
 const SCHEMA_COUNT_FIELDS = ["minItems", "maxItems", "minLength", "maxLength", "minProperties", "maxProperties"];
+// google.ai.generativelanguage Type protobuf enum values.
+const SCHEMA_TYPES_BY_NUMBER = ["", "string", "number", "integer", "boolean", "array", "object", "null"];
 
 // Normalize protobuf JSON schema fields before passing them to JSON Schema validators.
 function normalizeSchemaTypes(schema) {
@@ -96,6 +98,8 @@ function normalizeSchemaTypes(schema) {
 
   if (typeof result.type === "string") {
     result.type = result.type.toLowerCase();
+  } else if (Number.isInteger(result.type) && SCHEMA_TYPES_BY_NUMBER[result.type]) {
+    result.type = SCHEMA_TYPES_BY_NUMBER[result.type];
   }
 
   delete result.enumDescriptions;
