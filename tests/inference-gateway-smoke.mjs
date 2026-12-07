@@ -137,9 +137,15 @@ try {
   process.env.ROUTER_API_KEY = key;
   const require = createRequire(import.meta.url);
   const { intercept } = require("../src/mitm/handlers/copilot.js");
+  const { intercept: interceptAntigravity } = require("../src/mitm/handlers/antigravity.js");
+  let antigravityTarget = alias;
   mitm = await listen(async (req, res) => {
-    const raw = await new Response(Readable.toWeb(req)).arrayBuffer();
-    await intercept(req, res, Buffer.from(raw), alias);
+    const raw = Buffer.from(await new Response(Readable.toWeb(req)).arrayBuffer());
+    if (req.url.startsWith("/v1internal:")) {
+      await interceptAntigravity(req, res, raw, antigravityTarget);
+    } else {
+      await intercept(req, res, raw, alias);
+    }
   });
   const mapped = await call(mitm.url, "/chat/completions", { ...body, model: "client-model-slot" });
   assert.equal(mapped.status, 200, await mapped.clone().text());
@@ -195,6 +201,24 @@ try {
   assert.equal(worker.status, 200, workerReply);
   assert.match(workerReply, /worker completed/);
 
+  antigravityTarget = workerProvider.id + "/worker-model";
+  const antigravityBody = {
+    model: "antigravity-client-slot",
+    userAgent: "antigravity",
+    request: { contents: [{ role: "user", parts: [{ text: "Generation format test" }] }] },
+  };
+  const streamed = await call(mitm.url, "/v1internal:streamGenerateContent?alt=sse", antigravityBody);
+  assert.equal(streamed.status, 200);
+  assert.match(streamed.headers.get("content-type"), /text\/event-stream/);
+  assert.match(await streamed.text(), /worker completed/);
+
+  const generated = await call(mitm.url, "/v1internal:generateContent", antigravityBody);
+  assert.equal(generated.status, 200);
+  assert.match(generated.headers.get("content-type"), /application\/json/);
+  const { response: generation } = await generated.json();
+  assert.equal(generation.candidates[0].content.parts[0].text, "worker completed");
+  assert.equal(generation.candidates[0].finishReason, "STOP");
+
   if (gateway) {
     await new Promise((resolve) => gateway.server.close(resolve));
     for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
@@ -202,7 +226,10 @@ try {
       assert.equal(response.status, 502, await response.clone().text());
       await response.body.cancel();
     }
-    assert.equal(providerCalls.length, 7, "Requests must stop before the model provider when the gateway is down");
+    const unavailable = await call(mitm.url, "/v1internal:generateContent", antigravityBody);
+    assert.equal(unavailable.status, 502);
+    await unavailable.body.cancel();
+    assert.equal(providerCalls.length, 9, "Requests must stop before the model provider when the gateway is down");
   }
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);
