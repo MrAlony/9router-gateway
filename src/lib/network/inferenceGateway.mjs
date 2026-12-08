@@ -47,7 +47,7 @@ function gatewayError(message, status = 502) {
   return Response.json({ error: { message, type: "inference_gateway_error" } }, { status });
 }
 
-export async function forwardThroughGateway(request, path, base, send = fetch) {
+export async function forwardThroughGateway(request, path, base, send = fetch, adaptChat) {
   let target;
   try {
     target = new URL(base);
@@ -73,10 +73,17 @@ export async function forwardThroughGateway(request, path, base, send = fetch) {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), 600_000);
   try {
+    const adapter = adaptChat && path === "/v1/chat/completions" && request.method === "POST" &&
+      headers.get("content-type")?.includes("application/json") && !headers.has("content-encoding")
+      ? await adaptChat(await request.clone().json().catch(() => null))
+      : null;
+    if (adapter?.sessionId && !headers.has("x-session-id")) {
+      headers.set("x-session-id", adapter.sessionId);
+    }
     const response = await send(target, {
       method: request.method,
       headers,
-      body: request.body,
+      body: adapter ? JSON.stringify(adapter.body) : request.body,
       duplex: "half",
       redirect: "error",
       signal: AbortSignal.any([request.signal, deadline.signal]),
@@ -86,7 +93,11 @@ export async function forwardThroughGateway(request, path, base, send = fetch) {
       void response.body?.cancel().catch(() => {});
       return gatewayError("Inference gateway returned without calling 9Router");
     }
-    return new Response(response.body, { status: response.status, headers: copyHeaders(response.headers, responseHeaders) });
+    const stream = adapter && response.ok && response.body &&
+      response.headers.get("content-type")?.includes("text/event-stream")
+      ? response.body.pipeThrough(adapter.responseStream())
+      : response.body;
+    return new Response(stream, { status: response.status, headers: copyHeaders(response.headers, responseHeaders) });
   } catch {
     return gatewayError("Inference gateway request failed");
   } finally {

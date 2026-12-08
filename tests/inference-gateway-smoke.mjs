@@ -54,7 +54,7 @@ const provider = await listen(async (req, res) => {
 const gateway = gatewayTemplate ? null : await listen(async (req, res) => {
   try {
     const body = await new Response(Readable.toWeb(req)).json();
-    calls.push({ url: req.url, model: body.model, auth: req.headers.authorization });
+    calls.push({ url: req.url, model: body.model, auth: req.headers.authorization, body, sessionId: req.headers["x-session-id"] });
     if (typeof body.messages?.[0]?.content === "string") body.messages[0].content += " (processed)";
     const result = await fetch(router + req.url.replace(/^\/gateway/, ""), {
       method: req.method,
@@ -205,7 +205,11 @@ try {
   const antigravityBody = {
     model: "antigravity-client-slot",
     userAgent: "antigravity",
-    request: { contents: [{ role: "user", parts: [{ text: "Generation format test" }] }] },
+    request: {
+      sessionId: "generation-format-session",
+      contents: [{ role: "user", parts: [{ text: "Generation format test" }] }],
+      tools: [{ functionDeclarations: [{ name: "lookup_color", parameters: { type: "OBJECT" } }] }],
+    },
   };
   const streamed = await call(mitm.url, "/v1internal:streamGenerateContent?alt=sse", antigravityBody);
   assert.equal(streamed.status, 200);
@@ -218,6 +222,15 @@ try {
   const { response: generation } = await generated.json();
   assert.equal(generation.candidates[0].content.parts[0].text, "worker completed");
   assert.equal(generation.candidates[0].finishReason, "STOP");
+  if (gateway) {
+    for (const call of calls.slice(-2)) {
+      assert.equal(call.model, antigravityTarget);
+      assert.equal(call.body.stream, true);
+      assert.equal(call.body.messages[0].role, "user");
+      assert.equal(call.body.tools[0].function.name, "lookup_color");
+      assert.equal(call.sessionId, "generation-format-session");
+    }
+  }
 
   if (gateway) {
     await new Promise((resolve) => gateway.server.close(resolve));

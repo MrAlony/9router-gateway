@@ -1,6 +1,9 @@
 import { proxy as dashboardProxy, isAuthenticated, isLocalRequest } from "./dashboardGuard";
 import { NextResponse } from "next/server";
 import { forwardThroughGateway, inferencePath, takeGatewayReturn } from "./lib/network/inferenceGateway.mjs";
+import { FORMATS } from "../open-sse/translator/formats.js";
+import { translateRequest } from "../open-sse/translator/index.js";
+import { createSSETransformStreamWithLogger } from "../open-sse/utils/stream.js";
 import {
   sessionFromRequest,
   isAccountProxyPath,
@@ -11,6 +14,17 @@ import {
   attachSessionCookie,
   originOf,
 } from "./lib/mimoLoginSession";
+
+function adaptAntigravityChat(body) {
+  if (body?.userAgent !== "antigravity" || !Array.isArray(body.request?.contents) ||
+      typeof body.model !== "string" || body.stream === false) return null;
+  const sessionId = body.request.sessionId;
+  return {
+    body: translateRequest(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, body.model, body, true),
+    sessionId: typeof sessionId === "string" && /^[\x21-\x7e]{1,256}$/.test(sessionId) ? sessionId : null,
+    responseStream: () => createSSETransformStreamWithLogger(FORMATS.OPENAI, FORMATS.ANTIGRAVITY),
+  };
+}
 
 export default async function proxy(request) {
   const gateway = process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim();
@@ -29,7 +43,7 @@ export default async function proxy(request) {
       }
       const auth = await dashboardProxy(request);
       if (!auth.headers.has("x-middleware-next")) return auth;
-      return forwardThroughGateway(request, path, gateway);
+      return forwardThroughGateway(request, path, gateway, fetch, adaptAntigravityChat);
     }
   }
   // Xiaomi account session-login proxy (src/lib/mimoLoginSession.js).
