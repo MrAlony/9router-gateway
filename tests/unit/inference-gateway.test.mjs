@@ -45,11 +45,28 @@ test("passes a future alias and a stream while preserving original key only insi
     const returned = takeGatewayReturn(callback);
     assert.equal(returned.get("authorization"), "Bearer client-secret");
     assert.equal(returned.get("x-goog-api-key"), "client-query-key");
-    assert.equal(takeGatewayReturn(callback), null);
+    assert.equal(takeGatewayReturn(callback).get("authorization"), "Bearer client-secret");
     return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
   });
   assert.equal(result.headers.get("content-type"), "text/event-stream");
   assert.equal(await result.text(), "data: [DONE]\n\n");
+});
+
+test("accepts bounded background callbacks after the primary response", async () => {
+  let headers;
+  const result = await forwardThroughGateway(request(path, {
+    method: "POST", headers: { authorization: "original-key" },
+  }), path, gateway, async (_, init) => {
+    headers = init.headers;
+    assert.ok(takeGatewayReturn(request(path, { method: "POST", headers })));
+    return new Response("primary");
+  });
+  assert.equal(await result.text(), "primary");
+  assert.equal(takeGatewayReturn(request("/v1/messages", { method: "POST", headers })), null);
+  for (let i = 0; i < 63; i++) {
+    assert.equal(takeGatewayReturn(request(path, { method: "POST", headers })).get("authorization"), "original-key");
+  }
+  assert.equal(takeGatewayReturn(request(path, { method: "POST", headers })), null);
 });
 
 test("concurrent requests restore only their own authentication", async () => {

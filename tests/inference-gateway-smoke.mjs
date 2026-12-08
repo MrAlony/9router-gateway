@@ -130,6 +130,14 @@ try {
     assert.equal(calls[0].model, alias);
     assert.notEqual(calls[0].auth, "Bearer " + key);
     assert.equal(providerCalls[0].messages[0].content, "hello (processed)");
+    const replay = await fetch(router + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: calls[0].auth },
+      body: "{}",
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(replay.status, 400, "Background callback must reach normal model validation");
+    await replay.body.cancel();
   }
 
   process.env.DATA_DIR = dataDir;

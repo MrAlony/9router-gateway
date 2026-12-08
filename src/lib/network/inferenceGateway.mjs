@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 const pending = new Map();
+const callbackLifetimeMs = 600_000;
+const maxCallbacksPerRequest = 64;
 const gatewayHeaders = [
   "accept", "content-type", "content-encoding", "user-agent",
   "anthropic-version", "anthropic-beta", "openai-beta",
@@ -30,9 +32,9 @@ export function takeGatewayReturn(request) {
   const token = request.headers.get("authorization")?.match(/^Bearer (9rg-[a-f0-9-]+)$/)?.[1]
     || request.headers.get("x-api-key") || request.headers.get("x-goog-api-key");
   const turn = pending.get(token);
-  if (!turn || request.method !== turn.method || request.nextUrl.pathname !== turn.path) return null;
-  pending.delete(token);
-  turn.returned = true;
+  if (!turn || Date.now() >= turn.expiresAt || turn.callbacks >= maxCallbacksPerRequest ||
+      request.method !== turn.method || request.nextUrl.pathname !== turn.path) return null;
+  turn.callbacks++;
   const headers = new Headers(turn.headers);
   const queryKey = new URLSearchParams(turn.search).get("key");
   if (queryKey && !headers.has("x-goog-api-key")) headers.set("x-goog-api-key", queryKey);
@@ -64,14 +66,21 @@ export async function forwardThroughGateway(request, path, base, send = fetch, a
   }
 
   const token = "9rg-" + randomUUID();
-  const turn = { method: request.method, path, search: request.nextUrl.search, headers: request.headers, returned: false };
+  const turn = {
+    method: request.method, path, search: request.nextUrl.search, headers: request.headers,
+    callbacks: 0, expiresAt: Date.now() + callbackLifetimeMs,
+  };
   pending.set(token, turn);
+  // Sleev can replay or summarize after it has returned the main response.
+  const expiry = setTimeout(() => pending.delete(token), callbackLifetimeMs);
+  expiry.unref?.();
   const headers = copyHeaders(request.headers, gatewayHeaders);
   headers.set("authorization", "Bearer " + token);
   headers.set("x-api-key", token);
   headers.set("x-goog-api-key", token);
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), 600_000);
+  const timer = setTimeout(() => deadline.abort(), callbackLifetimeMs);
+  let retainCallbacks = false;
   try {
     const adapter = adaptChat && path === "/v1/chat/completions" && request.method === "POST" &&
       headers.get("content-type")?.includes("application/json") && !headers.has("content-encoding")
@@ -89,7 +98,7 @@ export async function forwardThroughGateway(request, path, base, send = fetch, a
       signal: AbortSignal.any([request.signal, deadline.signal]),
       cache: "no-store",
     });
-    if (response.ok && !turn.returned) {
+    if (response.ok && !turn.callbacks) {
       void response.body?.cancel().catch(() => {});
       return gatewayError("Inference gateway returned without calling 9Router");
     }
@@ -97,11 +106,16 @@ export async function forwardThroughGateway(request, path, base, send = fetch, a
       response.headers.get("content-type")?.includes("text/event-stream")
       ? response.body.pipeThrough(adapter.responseStream())
       : response.body;
-    return new Response(stream, { status: response.status, headers: copyHeaders(response.headers, responseHeaders) });
+    const result = new Response(stream, { status: response.status, headers: copyHeaders(response.headers, responseHeaders) });
+    retainCallbacks = response.ok && request.method === "POST";
+    return result;
   } catch {
     return gatewayError("Inference gateway request failed");
   } finally {
     clearTimeout(timer);
-    pending.delete(token);
+    if (!retainCallbacks) {
+      clearTimeout(expiry);
+      pending.delete(token);
+    }
   }
 }
