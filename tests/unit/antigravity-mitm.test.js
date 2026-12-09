@@ -4,9 +4,30 @@ import { MITM_TOOLS } from "../../src/shared/constants/cliTools.js";
 
 // config.js is the CJS MITM bundle module (dependency-isolated for the runtime copy).
 const require = createRequire(import.meta.url);
-const { MODEL_NO_MAP, blocksInferenceGatewayPassthrough } = require("../../src/mitm/config.js");
+const { MODEL_NO_MAP, isAntigravityWebSearch, blocksInferenceGatewayPassthrough } = require("../../src/mitm/config.js");
 
 describe("Antigravity startup when the inference gateway is required", () => {
+  it.each(["googleSearch", "enterpriseWebSearch"])("lets native %s cross the generation endpoint", (searchTool) => {
+    const req = { method: "POST", url: "/v1internal:generateContent?alt=json" };
+    const body = Buffer.from(JSON.stringify({ requestType: "web_search", request: { tools: [{ [searchTool]: {} }] } }));
+    const nativeSearch = isAntigravityWebSearch("antigravity", req, body);
+    expect(nativeSearch).toBe(true);
+    expect(blocksInferenceGatewayPassthrough("antigravity", req, nativeSearch)).toBe(false);
+    expect(isAntigravityWebSearch("copilot", req, body)).toBe(false);
+    expect(isAntigravityWebSearch("antigravity", { ...req, url: "/v1internal:streamGenerateContent" }, body)).toBe(false);
+  });
+
+  it.each([
+    { request: { tools: [{ googleSearch: {} }] } },
+    { requestType: "web_search", request: { tools: [{ functionDeclarations: [] }] } },
+    { requestType: "web_search", request: { tools: [{ googleSearch: {}, functionDeclarations: [] }] } },
+  ])("keeps ordinary or mixed inference on the gateway", (envelope) => {
+    const req = { method: "POST", url: "/v1internal:generateContent" };
+    const body = Buffer.from(JSON.stringify(envelope));
+    expect(isAntigravityWebSearch("antigravity", req, body)).toBe(false);
+    expect(blocksInferenceGatewayPassthrough("antigravity", req)).toBe(true);
+  });
+
   it.each([
     "loadCodeAssist", "onboardUser", "fetchUserInfo", "fetchAdminControls",
     "fetchAvailableModels", "listExperiments", "retrieveUserQuotaSummary", "searchSnippets",

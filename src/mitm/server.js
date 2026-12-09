@@ -7,7 +7,7 @@ const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
 const { log, err, dumpRequest, createResponseDumper, clearDumpDir } = require("./logger");
-const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, blocksInferenceGatewayPassthrough, extractModel } = require("./config");
+const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, isAntigravityWebSearch, blocksInferenceGatewayPassthrough, extractModel } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
 const { getMitmAlias } = require("./dbReader");
@@ -123,10 +123,10 @@ function getMappedModel(tool, model) {
  * so it's both forwarded to client AND passed to the callback for inspection.
  * Also tees full stream into a dump file when ENABLE_FILE_LOG is on.
  */
-async function passthrough(req, res, bodyBuffer, onResponse) {
+async function passthrough(req, res, bodyBuffer, onResponse, nativeWebSearch = false) {
   const gatewayRequired = process.env.NINEROUTER_GATEWAY_REQUIRED === "1" ||
     Boolean(process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim());
-  if (gatewayRequired && blocksInferenceGatewayPassthrough(getToolForHost(req.headers.host), req)) {
+  if (gatewayRequired && blocksInferenceGatewayPassthrough(getToolForHost(req.headers.host), req, nativeWebSearch)) {
     res.writeHead(503, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Map this request to a 9Router model to use the inference gateway", type: "inference_gateway_required" } }));
     return;
@@ -134,7 +134,7 @@ async function passthrough(req, res, bodyBuffer, onResponse) {
   const originalHost = (req.headers.host || TARGET_HOSTS[0]).split(":")[0];
   // Only rewrite host for chat endpoints — daily-cloudcode-pa rejects auth/login requests
   const isChatEndpoint = req.url.includes(":generateContent") || req.url.includes(":streamGenerateContent");
-  const targetHost = isChatEndpoint ? (HOST_REWRITE[originalHost] || originalHost) : originalHost;
+  const targetHost = isChatEndpoint && !nativeWebSearch ? (HOST_REWRITE[originalHost] || originalHost) : originalHost;
   const dumper = ENABLE_FILE_LOG ? createResponseDumper(req, "passthrough") : null;
 
   const tool = getToolForHost(req.headers.host);
@@ -317,6 +317,10 @@ const server = https.createServer(sslOptions, async (req, res) => {
 
     const tool = getToolForHost(req.headers.host);
     if (!tool) return passthrough(req, res, bodyBuffer);
+
+    if (isAntigravityWebSearch(tool, req, bodyBuffer)) {
+      return passthrough(req, res, bodyBuffer, undefined, true);
+    }
 
     // Kiro IDE posts chat to `/` with x-amz-target (not path /generateAssistantResponse)
     if (!isChatRequest(tool, req)) return passthrough(req, res, bodyBuffer);

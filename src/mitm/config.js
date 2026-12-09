@@ -59,7 +59,22 @@ const ANTIGRAVITY_CONTROL_PATHS = new Set([
   "/v1internal:searchSnippets",
 ]);
 
-function blocksInferenceGatewayPassthrough(tool, req) {
+function isAntigravityWebSearch(tool, req, body) {
+  if (tool !== "antigravity" || req.method !== "POST" ||
+      (req.url || "").split("?", 1)[0] !== "/v1internal:generateContent" || !body) return false;
+  try {
+    const envelope = JSON.parse(body.toString());
+    const tools = envelope.request?.tools;
+    return envelope.requestType === "web_search" && Array.isArray(tools) && tools.length > 0 &&
+      tools.every(entry => entry && Object.keys(entry).length === 1 &&
+        (Object.hasOwn(entry, "googleSearch") || Object.hasOwn(entry, "enterpriseWebSearch")));
+  } catch {
+    return false;
+  }
+}
+
+function blocksInferenceGatewayPassthrough(tool, req, nativeWebSearch = false) {
+  if (nativeWebSearch) return false;
   if (isChatRequest(tool, req)) return true;
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return false;
   // Antigravity sends account setup and discovery RPCs as POST requests.
@@ -216,4 +231,4 @@ function extractModel(url, body) {
   }
 }
 
-module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, blocksInferenceGatewayPassthrough, extractModel };
+module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, isAntigravityWebSearch, blocksInferenceGatewayPassthrough, extractModel };
