@@ -240,6 +240,20 @@ try {
     }
   }
 
+  const vision = await call(router, "/v1/chat/completions", {
+    model: node.id + "/subq-savant-1.4",
+    stream: true,
+    messages: [{ role: "user", content: [
+      { type: "text", text: "Identify this image" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,aW1hZ2U=" } },
+    ] }],
+  });
+  assert.equal(vision.status, 200, await vision.clone().text());
+  assert.match(await vision.text(), /gateway verified/);
+  assert.ok(providerCalls.at(-1).messages[0].content.some(part =>
+    part.type === "image_url" && part.image_url.url === "data:image/png;base64,aW1hZ2U="
+  ));
+
   if (gateway) {
     await new Promise((resolve) => gateway.server.close(resolve));
     for (const [base, path] of [[router, "/v1/chat/completions"], [mitm.url, "/chat/completions"]]) {
@@ -250,7 +264,7 @@ try {
     const unavailable = await call(mitm.url, "/v1internal:generateContent", antigravityBody);
     assert.equal(unavailable.status, 502);
     await unavailable.body.cancel();
-    assert.equal(providerCalls.length, 9, "Requests must stop before the model provider when the gateway is down");
+    assert.equal(providerCalls.length, 10, "Requests must stop before the model provider when the gateway is down");
   }
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);

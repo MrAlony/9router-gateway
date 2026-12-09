@@ -86,6 +86,7 @@ export function capabilitiesFromServiceKind(kind) {
  * otherwise mis-match. Only declare deltas vs DEFAULT.
  */
 export const MODEL_CAPABILITIES = {
+  "subq-savant-1.4": { vision: true },
   "sensenova-6.8-flash-lite": {
     vision: true,
     reasoning: true,
