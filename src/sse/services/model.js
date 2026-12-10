@@ -1,7 +1,20 @@
 // Re-export from open-sse with localDb integration
-import { getModelAliases, getComboByName, getProviderNodes, getProviderConnections } from "@/lib/localDb";
+import { getModelAliases, getComboByName, getProviderNodes, getProviderConnections, getCustomModels } from "@/lib/localDb";
 import { parseModel as parseModelCore, resolveModelAliasFromMap, getModelInfoCore } from "open-sse/services/model.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
+import { capabilitiesFromServiceKind } from "open-sse/providers/capabilities.js";
+import { stripThinkingSuffix } from "open-sse/translator/concerns/thinkingUnified.js";
+
+export async function getConfiguredChatCapabilities(provider, model) {
+  const base = stripThinkingSuffix(model);
+  const entry = REGISTRY.find((candidate) => candidate.id === provider);
+  const providerIds = new Set([provider, entry?.alias, ...(entry?.aliases || [])]);
+  const custom = (await getCustomModels()).find((candidate) =>
+    providerIds.has(candidate.providerAlias) && candidate.id === base &&
+    ["llm", "imageToText"].includes(candidate.type || "llm"));
+  if (!custom) return null;
+  return { ...capabilitiesFromServiceKind(custom.type), ...custom.caps };
+}
 
 // Local provider alias overrides (HMR-friendly, applied on top of open-sse map)
 const LOCAL_PROVIDER_ALIASES = {

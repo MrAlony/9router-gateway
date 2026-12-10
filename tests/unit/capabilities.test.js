@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
 
 describe("getCapabilitiesForModel", () => {
+  it.each(["low", "high", "max"])("retains model capabilities with a %s reasoning suffix", (effort) => {
+    const model = "anthropic/claude-opus-4.6";
+    const base = getCapabilitiesForModel("openai-compatible", model);
+    expect(base.vision).toBe(true);
+    expect(getCapabilitiesForModel("openai-compatible", `${model}(${effort})`)).toEqual(base);
+  });
 
   it("reports DeepSeek V4.1-Flash ids as vision-capable without dropping their thinking/context", () => {
     const v41 = { vision: true, reasoning: true, thinkingFormat: "deepseek", contextWindow: 1000000, maxOutput: 384000 };

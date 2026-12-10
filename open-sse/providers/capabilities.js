@@ -86,7 +86,6 @@ export function capabilitiesFromServiceKind(kind) {
  * otherwise mis-match. Only declare deltas vs DEFAULT.
  */
 export const MODEL_CAPABILITIES = {
-  "subq-savant-1.4": { vision: true },
   "sensenova-6.8-flash-lite": {
     vision: true,
     reasoning: true,
@@ -902,6 +901,7 @@ function isCommandCodeTextOnly(model) {
 export function getCapabilitiesForModel(provider, model, catalogProvider = provider) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
+  model = model.replace(/\([^()]+\)\s*$/, "").trim();
   // Canonical exact lookup strips vendor prefix: "anthropic/claude-opus-4.7" -> "claude-opus-4.7".
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
 
