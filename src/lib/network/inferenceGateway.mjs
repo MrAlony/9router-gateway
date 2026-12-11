@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 
 const pending = new Map();
+let activeRequests = 0;
+const configuredConcurrency = Number(process.env.NINEROUTER_GATEWAY_MAX_CONCURRENT);
+const maxConcurrent = Number.isSafeInteger(configuredConcurrency) && configuredConcurrency > 0 ? configuredConcurrency : 16;
 const callbackLifetimeMs = 600_000;
 const maxCallbacksPerRequest = 64;
 const gatewayHeaders = [
@@ -65,6 +68,11 @@ export async function forwardThroughGateway(request, path, base, send = fetch, a
     return gatewayError("Invalid NINEROUTER_INFERENCE_GATEWAY_URL", 503);
   }
 
+  if (activeRequests >= maxConcurrent) {
+    return Response.json({ error: { message: "Inference gateway is busy; retry shortly", type: "inference_gateway_busy" } },
+      { status: 503, headers: { "Retry-After": "3" } });
+  }
+  activeRequests++;
   const token = "9rg-" + randomUUID();
   const turn = {
     method: request.method, path, search: request.nextUrl.search, headers: request.headers,
@@ -80,7 +88,16 @@ export async function forwardThroughGateway(request, path, base, send = fetch, a
   headers.set("x-goog-api-key", token);
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), callbackLifetimeMs);
+  timer.unref?.();
   let retainCallbacks = false;
+  let streaming = false;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(timer);
+    activeRequests--;
+  };
   try {
     const adapter = adaptChat && path === "/v1/chat/completions" && request.method === "POST" &&
       headers.get("content-type")?.includes("application/json") && !headers.has("content-encoding")
@@ -106,13 +123,35 @@ export async function forwardThroughGateway(request, path, base, send = fetch, a
       response.headers.get("content-type")?.includes("text/event-stream")
       ? response.body.pipeThrough(adapter.responseStream())
       : response.body;
-    const result = new Response(stream, { status: response.status, headers: copyHeaders(response.headers, responseHeaders) });
+    const reader = stream?.getReader();
+    const tracked = reader ? new ReadableStream({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (!done) {
+            controller.enqueue(value);
+            return;
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+        release();
+      },
+      cancel(reason) {
+        release();
+        return reader.cancel(reason);
+      },
+    }) : null;
+    const result = new Response(tracked, { status: response.status, headers: copyHeaders(response.headers, responseHeaders) });
+    streaming = Boolean(tracked);
     retainCallbacks = response.ok && request.method === "POST";
     return result;
   } catch {
+    if (deadline.signal.aborted) return gatewayError("Inference gateway timed out", 504);
     return gatewayError("Inference gateway request failed");
   } finally {
-    clearTimeout(timer);
+    if (!streaming) release();
     if (!retainCallbacks) {
       clearTimeout(expiry);
       pending.delete(token);

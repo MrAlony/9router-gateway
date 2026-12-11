@@ -53,6 +53,9 @@ async function intercept(req, res, bodyBuffer, mappedModel) {
   const dumper = IS_DEV ? createResponseDumper(req, "intercept-antigravity") : null;
   const isStream = req.url.includes(":streamGenerateContent");
   const isGenerate = req.url.split("?")[0].endsWith(":generateContent");
+  const client = new AbortController();
+  const onClose = () => client.abort();
+  res.once("close", onClose);
   try {
     const body = JSON.parse(bodyBuffer.toString());
     if (body.model) body.model = mappedModel;
@@ -60,12 +63,13 @@ async function intercept(req, res, bodyBuffer, mappedModel) {
     // turns; the generateContent client needs a single JSON response instead.
     if (isGenerate) body.stream = true;
 
-    const routerRes = await fetchRouter(body, "/v1/chat/completions", req.headers);
+    const routerRes = await fetchRouter(body, "/v1/chat/completions", req.headers, client.signal);
     if (isGenerate && routerRes.ok && routerRes.headers.get("content-type")?.includes("text/event-stream")) {
       return await pipeSSE(await collectGeneration(routerRes), res, dumper);
     }
     await pipeSSE(routerRes, res, dumper);
   } catch (error) {
+    if (client.signal.aborted || res.destroyed) return;
     err(`[antigravity] ${error.message}`);
     if (dumper) { dumper.writeChunk(`\n[ERROR] ${error.message}\n`); dumper.end(); }
     // For stream endpoint, send SSE error chunk so SDK doesn't hang waiting
@@ -76,6 +80,8 @@ async function intercept(req, res, bodyBuffer, mappedModel) {
       if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: error.message, type: "mitm_error" } }));
     }
+  } finally {
+    res.off("close", onClose);
   }
 }
 

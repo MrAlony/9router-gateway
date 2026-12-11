@@ -85,6 +85,27 @@ test("concurrent requests restore only their own authentication", async () => {
   }));
 });
 
+test("rejects overload while streams are open and releases a cancelled slot", async () => {
+  const send = () => forwardThroughGateway(request(path, { method: "POST" }), path, gateway, async (_, init) => {
+    assert.ok(takeGatewayReturn(request(path, { method: "POST", headers: init.headers })));
+    return new Response(new ReadableStream());
+  });
+  const count = Number(process.env.NINEROUTER_GATEWAY_MAX_CONCURRENT) || 16;
+  const streams = await Promise.all(Array.from({ length: count }, send));
+  try {
+    assert.ok(streams.every(response => response.status === 200));
+    const busy = await send();
+    assert.equal(busy.status, 503);
+    assert.equal(busy.headers.get("retry-after"), "3");
+    await streams.pop().body.cancel();
+    const recovered = await send();
+    assert.equal(recovered.status, 200);
+    await recovered.body.cancel();
+  } finally {
+    await Promise.all(streams.map(response => response.body.cancel()));
+  }
+});
+
 test("fails closed on unavailable, misconfigured or short-circuiting gateways", async () => {
   const send = (base, mock) => forwardThroughGateway(request(path, { method: "POST" }), path, base, mock);
   assert.equal((await send(gateway, () => { throw new Error("offline"); })).status, 502);
