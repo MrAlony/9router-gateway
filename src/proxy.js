@@ -1,5 +1,7 @@
 import { proxy as dashboardProxy, isAuthenticated, isLocalRequest } from "./dashboardGuard";
 import { NextResponse } from "next/server";
+import { getSettings } from "@/lib/localDb";
+import { createGatewayTrafficSelector } from "./lib/network/gatewayTraffic.mjs";
 import { forwardThroughGateway, inferencePath, takeGatewayReturn } from "./lib/network/inferenceGateway.mjs";
 import { FORMATS } from "../open-sse/translator/formats.js";
 import { translateRequest } from "../open-sse/translator/index.js";
@@ -26,10 +28,13 @@ function adaptAntigravityChat(body) {
   };
 }
 
+const selectGateway = createGatewayTrafficSelector();
+
 export default async function proxy(request) {
   const gateway = process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim();
   if (gateway) {
-    if (request.method === "POST" && request.nextUrl.pathname === "/api/translator/send") {
+    if (request.method === "POST" && request.nextUrl.pathname === "/api/translator/send" &&
+        (await getSettings()).inferenceGatewayTrafficPercent !== 0) {
       return Response.json({ error: "Use the inference API to send requests through the configured gateway" }, { status: 503 });
     }
     const path = inferencePath(request.nextUrl.pathname, request.method);
@@ -43,6 +48,8 @@ export default async function proxy(request) {
       }
       const auth = await dashboardProxy(request);
       if (!auth.headers.has("x-middleware-next")) return auth;
+      const { inferenceGatewayTrafficPercent } = await getSettings();
+      if (!selectGateway(inferenceGatewayTrafficPercent)) return auth;
       return forwardThroughGateway(request, path, gateway, fetch, adaptAntigravityChat);
     }
   }

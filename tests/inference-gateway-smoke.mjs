@@ -272,6 +272,37 @@ try {
     assert.equal(unavailable.status, 502);
     await unavailable.body.cancel();
     assert.equal(providerCalls.length, 11, "Requests must stop before the model provider when the gateway is down");
+
+    await configure("settings", { inferenceGatewayTrafficPercent: 0 }, "PATCH");
+    const bypassed = await call(mitm.url, "/chat/completions");
+    assert.equal(bypassed.status, 200, await bypassed.clone().text());
+    assert.match(await bypassed.text(), /gateway verified/);
+    const callback = await fetch(router + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: calls[0].auth },
+      body: "{}",
+    });
+    assert.equal(callback.status, 400, "Existing callback should retain authorization after switching off");
+    await callback.body.cancel();
+
+    for (const [percent, attempts] of [[50, 2], [10, 10], [100, 1]]) {
+      await configure("settings", { inferenceGatewayTrafficPercent: percent }, "PATCH");
+      for (let i = 0; i < attempts; i++) {
+        const result = await call(router, "/v1/chat/completions");
+        assert.equal(result.status, i === attempts - 1 ? 502 : 200);
+        await result.text();
+      }
+    }
+    const invalid = await fetch(router + "/api/settings", {
+      method: "PATCH", headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ inferenceGatewayTrafficPercent: 101 }),
+    });
+    assert.equal(invalid.status, 400);
+    const settings = await fetch(router + "/api/settings", { headers: { cookie } });
+    assert.equal(settings.status, 200);
+    const saved = await settings.json();
+    assert.equal(saved.inferenceGatewayConfigured, true);
+    assert.equal(saved.inferenceGatewayTrafficPercent, 100);
   }
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);

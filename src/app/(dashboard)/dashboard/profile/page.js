@@ -74,6 +74,30 @@ export default function ProfilePage() {
   const [proxyStatus, setProxyStatus] = useState({ type: "", message: "" });
   const [proxyLoading, setProxyLoading] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
+  const [gatewayPercent, setGatewayPercent] = useState("100");
+  const [gatewaySaving, setGatewaySaving] = useState(false);
+  const [gatewayMessage, setGatewayMessage] = useState("");
+
+  const saveGatewayTraffic = async (event) => {
+    event.preventDefault();
+    setGatewaySaving(true);
+    setGatewayMessage("");
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inferenceGatewayTrafficPercent: Number(gatewayPercent) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save gateway traffic settings.");
+      setGatewayPercent(String(data.inferenceGatewayTrafficPercent));
+      setGatewayMessage("Saved. Applies to new requests.");
+    } catch (error) {
+      setGatewayMessage(error.message);
+    } finally {
+      setGatewaySaving(false);
+    }
+  };
 
   const [isRemoteHost, setIsRemoteHost] = useState(false);
   useEffect(() => {
@@ -86,6 +110,7 @@ export default function ProfilePage() {
       .then((res) => res.json())
       .then((data) => {
         setSettings(data);
+        setGatewayPercent(String(data?.inferenceGatewayTrafficPercent ?? 100));
         setOidcForm({
           authMode: data?.authMode || "password",
           oidcIssuerUrl: data?.oidcIssuerUrl || "",
@@ -1527,6 +1552,29 @@ export default function ProfilePage() {
               <span className="material-symbols-outlined text-[20px]">wifi</span>
             </div>
             <h3 className="text-base sm:text-lg font-semibold">Network</h3>
+          </div>
+
+          <div className="mb-5 border-b border-border pb-5">
+            <p className="font-medium">Inference gateway</p>
+            {settings.inferenceGatewayConfigured ? (
+              <form onSubmit={saveGatewayTraffic} className="mt-2 flex flex-col gap-2">
+                <p className="text-sm text-text-muted">
+                  Set the share sent to Sleev or your configured gateway. Other requests go directly to providers through 9router-gateway.
+                </p>
+                <div className="flex flex-wrap items-end gap-2">
+                  <Input label="Traffic through gateway (%)" type="number" min="0" max="100" step="1" required
+                    value={gatewayPercent} onChange={(event) => setGatewayPercent(event.target.value)} disabled={gatewaySaving} />
+                  {[0, 10, 50, 100].map(percent => (
+                    <Button key={percent} type="button" variant="secondary" disabled={gatewaySaving}
+                      onClick={() => setGatewayPercent(String(percent))}>
+                      {percent === 0 ? "Off" : percent === 100 ? "All" : `${percent}%`}
+                    </Button>
+                  ))}
+                  <Button type="submit" disabled={gatewaySaving}>{gatewaySaving ? "Saving…" : "Save"}</Button>
+                </div>
+                {gatewayMessage && <p className="text-sm" role="status">{gatewayMessage}</p>}
+              </form>
+            ) : <p className="text-sm text-text-muted">No inference gateway is configured for this instance.</p>}
           </div>
 
           <div className="flex flex-col gap-4">

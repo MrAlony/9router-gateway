@@ -3,6 +3,7 @@ import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import bcrypt from "bcryptjs";
+import { validGatewayTrafficPercent } from "@/lib/network/gatewayTraffic.mjs";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -27,6 +28,7 @@ export async function GET() {
       ...safeSettings, 
       enableRequestLogs,
       enableTranslator,
+      inferenceGatewayConfigured: Boolean(process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim()),
       hasPassword: !!password
     }, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
@@ -38,6 +40,11 @@ export async function GET() {
 export async function PATCH(request) {
   try {
     const body = await request.json();
+    if (Object.hasOwn(body, "inferenceGatewayTrafficPercent") &&
+        !validGatewayTrafficPercent(body.inferenceGatewayTrafficPercent)) {
+      return NextResponse.json({ error: "Gateway traffic must be a whole percentage from 0 to 100." }, { status: 400 });
+    }
+    delete body.inferenceGatewayConfigured;
 
     // Strip protected secrets before any internal handling sets them
     for (const key of PROTECTED_SETTING_KEYS) delete body[key];
