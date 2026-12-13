@@ -33,6 +33,16 @@ const provider = await listen(async (req, res) => {
   }
   const body = await new Response(Readable.toWeb(req)).json();
   providerCalls.push(body);
+  if (body.model === "empty-smoke-model") {
+    const chunk = (delta, finish_reason) => "data: " + JSON.stringify({
+      id: "empty-smoke", object: "chat.completion.chunk", created: 1, model: body.model,
+      choices: [{ index: 0, delta, finish_reason }],
+    }) + "\n\n";
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(chunk({ reasoning_content: "Thinking" }, null));
+    res.end(chunk({}, "stop") + "data: [DONE]\n\n");
+    return;
+  }
   if (req.url === "/v1/responses") {
     const event = { type: "response.completed", response: { output: [{
       id: "msg_worker",
@@ -307,6 +317,13 @@ try {
   const discovery = await fetch(router + "/v1/models", { headers: { authorization: "Bearer " + key } });
   assert.equal(discovery.status, 200);
   await discovery.body.cancel();
+  await configure("settings", { inferenceGatewayTrafficPercent: 0 }, "PATCH");
+  const empty = await call(router, "/v1/chat/completions", { ...body, model: node.id + "/empty-smoke-model" });
+  const emptyStream = await empty.text();
+  assert.equal(empty.status, 200, emptyStream);
+  assert.match(emptyStream, /"code":"empty_completion"/);
+  assert.doesNotMatch(emptyStream, /"finish_reason":"stop"/);
+  assert.match(emptyStream, /data: \[DONE\]/);
   console.log("Chat Completions, Responses, Messages, Gemini and mapped MITM streaming passed with a post-start alias");
   if (gateway) console.log("Gateway transform and fail-closed checks passed");
 } catch (error) {
