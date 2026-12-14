@@ -73,8 +73,29 @@ function isAntigravityWebSearch(tool, req, body) {
   }
 }
 
-function blocksInferenceGatewayPassthrough(tool, req, nativeWebSearch = false) {
-  if (nativeWebSearch) return false;
+function isDefaultModelMapping(mappedModel) {
+  return typeof mappedModel === "string" && mappedModel.trim().toLowerCase() === "default";
+}
+
+function resolveMappedModel(tool, model, aliases) {
+  if (!model || !aliases) return null;
+  // Normalize via synonym map (e.g., public AG names -> backend model ids)
+  const normalizedModel = String(model).replace(/^models\//, "");
+  const lookup = MODEL_SYNONYMS?.[tool]?.[normalizedModel] || normalizedModel;
+  if (aliases[lookup]) return aliases[lookup];
+  // Prefix match fallback
+  const prefixKey = Object.keys(aliases).find(k => k && aliases[k] && (lookup.startsWith(k) || k.startsWith(lookup)));
+  if (prefixKey) return aliases[prefixKey];
+  // Pattern fallback: catches AG renamed variants (e.g. deprecated pro IDs -> gemini-pro-agent)
+  const patterns = MODEL_PATTERNS?.[tool] || [];
+  for (const { match, alias } of patterns) {
+    if (match.test(lookup) && aliases[alias]) return aliases[alias];
+  }
+  return null;
+}
+
+function blocksInferenceGatewayPassthrough(tool, req, nativeWebSearch = false, allowDefaultPassthrough = false) {
+  if (nativeWebSearch || allowDefaultPassthrough) return false;
   if (isChatRequest(tool, req)) return true;
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return false;
   // Antigravity sends account setup and discovery RPCs as POST requests.
@@ -231,4 +252,4 @@ function extractModel(url, body) {
   }
 }
 
-module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, isAntigravityWebSearch, blocksInferenceGatewayPassthrough, extractModel };
+module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, isAntigravityWebSearch, isDefaultModelMapping, resolveMappedModel, blocksInferenceGatewayPassthrough, extractModel };

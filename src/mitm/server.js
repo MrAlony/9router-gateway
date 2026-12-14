@@ -7,7 +7,7 @@ const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
 const { log, err, dumpRequest, createResponseDumper, clearDumpDir } = require("./logger");
-const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, isAntigravityWebSearch, blocksInferenceGatewayPassthrough, extractModel } = require("./config");
+const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, isAntigravityWebSearch, isDefaultModelMapping, resolveMappedModel, blocksInferenceGatewayPassthrough, extractModel } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
 const { getMitmAlias } = require("./dbReader");
@@ -99,21 +99,7 @@ function collectBodyRaw(req) {
 function getMappedModel(tool, model) {
   if (!model) return null;
   try {
-    const aliases = getMitmAlias(tool);
-    if (!aliases) return null;
-    // Normalize via synonym map (e.g., public AG names -> backend model ids)
-    const normalizedModel = String(model).replace(/^models\//, "");
-    const lookup = MODEL_SYNONYMS?.[tool]?.[normalizedModel] || normalizedModel;
-    if (aliases[lookup]) return aliases[lookup];
-    // Prefix match fallback
-    const prefixKey = Object.keys(aliases).find(k => k && aliases[k] && (lookup.startsWith(k) || k.startsWith(lookup)));
-    if (prefixKey) return aliases[prefixKey];
-    // Pattern fallback: catches AG renamed variants (e.g. deprecated pro IDs → gemini-pro-agent)
-    const patterns = MODEL_PATTERNS?.[tool] || [];
-    for (const { match, alias } of patterns) {
-      if (match.test(lookup) && aliases[alias]) return aliases[alias];
-    }
-    return null;
+    return resolveMappedModel(tool, model, getMitmAlias(tool));
   } catch { return null; }
 }
 
@@ -123,10 +109,10 @@ function getMappedModel(tool, model) {
  * so it's both forwarded to client AND passed to the callback for inspection.
  * Also tees full stream into a dump file when ENABLE_FILE_LOG is on.
  */
-async function passthrough(req, res, bodyBuffer, onResponse, nativeWebSearch = false) {
+async function passthrough(req, res, bodyBuffer, onResponse, nativeWebSearch = false, allowDefaultPassthrough = false) {
   const gatewayRequired = process.env.NINEROUTER_GATEWAY_REQUIRED === "1" ||
     Boolean(process.env.NINEROUTER_INFERENCE_GATEWAY_URL?.trim());
-  if (gatewayRequired && blocksInferenceGatewayPassthrough(getToolForHost(req.headers.host), req, nativeWebSearch)) {
+  if (gatewayRequired && blocksInferenceGatewayPassthrough(getToolForHost(req.headers.host), req, nativeWebSearch, allowDefaultPassthrough)) {
     res.writeHead(503, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Map this request to a 9Router model to use the inference gateway", type: "inference_gateway_required" } }));
     return;
@@ -343,6 +329,10 @@ const server = https.createServer(sslOptions, async (req, res) => {
     const mappedModel = getMappedModel(tool, model);
     if (!mappedModel) {
       return passthrough(req, res, bodyBuffer);
+    }
+
+    if (tool === "antigravity" && isDefaultModelMapping(mappedModel)) {
+      return passthrough(req, res, bodyBuffer, undefined, false, true);
     }
 
     return handlers[tool].intercept(req, res, bodyBuffer, mappedModel, passthrough);

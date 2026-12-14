@@ -4,7 +4,14 @@ import { MITM_TOOLS } from "../../src/shared/constants/cliTools.js";
 
 // config.js is the CJS MITM bundle module (dependency-isolated for the runtime copy).
 const require = createRequire(import.meta.url);
-const { MODEL_NO_MAP, isAntigravityWebSearch, blocksInferenceGatewayPassthrough } = require("../../src/mitm/config.js");
+const {
+  MODEL_NO_MAP,
+  isAntigravityWebSearch,
+  isDefaultModelMapping,
+  resolveMappedModel,
+  blocksInferenceGatewayPassthrough,
+  extractModel,
+} = require("../../src/mitm/config.js");
 
 describe("Antigravity startup when the inference gateway is required", () => {
   it.each(["googleSearch", "enterpriseWebSearch"])("lets native %s cross the generation endpoint", (searchTool) => {
@@ -80,5 +87,64 @@ describe("Antigravity MITM model handling", () => {
     for (const id of ["gemini-3.8-flash-medium", "gemini-3.8-flash-high", "claude-sonnet-4-6"]) {
       expect((MODEL_NO_MAP.antigravity || []).some((re) => re.test(id))).toBe(false);
     }
+  });
+});
+
+describe("Antigravity MITM 'default' keyword passthrough", () => {
+  it.each(["default", "DEFAULT", "Default", " default ", "\tdefault\n"])(
+    "recognizes %j as a default passthrough mapping",
+    (value) => {
+      expect(isDefaultModelMapping(value)).toBe(true);
+    },
+  );
+
+  it.each(["", "   ", null, undefined, "ag/gemini-3.8-flash", "default-model", "provider/default"])(
+    "does not treat %j as a default passthrough mapping",
+    (value) => {
+      expect(isDefaultModelMapping(value)).toBe(false);
+    },
+  );
+
+  it("allows Antigravity chat requests to passthrough when allowDefaultPassthrough is true", () => {
+    for (const action of ["generateContent", "streamGenerateContent"]) {
+      const req = { method: "POST", url: `/v1internal:${action}` };
+      expect(blocksInferenceGatewayPassthrough("antigravity", req, false, true)).toBe(false);
+      expect(blocksInferenceGatewayPassthrough("antigravity", req, false, false)).toBe(true);
+    }
+  });
+
+  it("resolves 'default' for mapped slots while keeping unmapped slots null (blocked)", () => {
+    const aliases = {
+      "gemini-3.8-flash-medium": "default",
+      "gemini-4-hydrogen-high": "ag/gemini-4-hydrogen-high",
+    };
+
+    // Mapped to 'default' -> passthrough to official Antigravity
+    expect(resolveMappedModel("antigravity", "gemini-3.8-flash-medium", aliases)).toBe("default");
+    expect(resolveMappedModel("antigravity", "gemini-default", aliases)).toBe("default");
+    expect(
+      resolveMappedModel("antigravity", "gemini-3.8-flash-tiered", aliases),
+    ).toBe(null);
+
+    // Mapped to 9Router model -> routed through 9Router
+    expect(resolveMappedModel("antigravity", "gemini-4-hydrogen", aliases)).toBe("ag/gemini-4-hydrogen-high");
+
+    // Unmapped slots -> null (stays blocked when gateway is required)
+    expect(resolveMappedModel("antigravity", "claude-sonnet-4-6", aliases)).toBe(null);
+    expect(resolveMappedModel("antigravity", "gemini-3.8-flash-high", aliases)).toBe(null);
+  });
+
+  it("resolves tiered flash model to 'default' when the matching tier slot is 'default'", () => {
+    const aliases = { "gemini-3.8-flash-medium": "default" };
+    const reqUrl = "/v1internal:streamGenerateContent";
+    const body = Buffer.from(JSON.stringify({
+      model: "gemini-3.8-flash-tiered",
+      request: { generationConfig: { thinkingConfig: { thinkingLevel: "medium" } } },
+    }));
+    const extracted = extractModel(reqUrl, body);
+    expect(extracted).toBe("gemini-3.8-flash-medium");
+    const mapped = resolveMappedModel("antigravity", extracted, aliases);
+    expect(isDefaultModelMapping(mapped)).toBe(true);
+    expect(blocksInferenceGatewayPassthrough("antigravity", { method: "POST", url: reqUrl }, false, true)).toBe(false);
   });
 });

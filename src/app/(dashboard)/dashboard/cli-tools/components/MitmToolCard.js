@@ -204,7 +204,7 @@ export default function MitmToolCard({
                         value={modelMappings[model.alias] || ""}
                         onChange={(e) => handleModelMappingChange(model.alias, e.target.value)}
                         onBlur={(e) => handleMappingBlur(model.alias, e.target.value)}
-                        placeholder="provider/model-id"
+                        placeholder={tool.id === "antigravity" ? 'provider/model-id or "default"' : "provider/model-id"}
                         disabled={!dnsActive}
                         className={`w-full min-w-0 pl-2 pr-7 py-2 bg-surface rounded border border-border text-xs focus:outline-none focus:ring-1 focus:ring-primary/50 sm:py-1.5 ${!dnsActive ? "opacity-50 cursor-not-allowed" : ""}`}
                       />
