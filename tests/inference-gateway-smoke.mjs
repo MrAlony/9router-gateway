@@ -33,6 +33,11 @@ const provider = await listen(async (req, res) => {
   }
   const body = await new Response(Readable.toWeb(req)).json();
   providerCalls.push(body);
+  if (body.model === "worker-model" && req.url !== "/v1/responses") {
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { code: "unsupported_endpoint" } }));
+    return;
+  }
   if (body.model === "empty-smoke-model") {
     const chunk = (delta, finish_reason) => "data: " + JSON.stringify({
       id: "empty-smoke", object: "chat.completion.chunk", created: 1, model: body.model,
@@ -206,9 +211,12 @@ try {
   assert.equal(providerCalls[5].tools[0].function.parameters.properties.items.items.type, "integer");
 
   const { node: workerProvider } = await configure("provider-nodes", {
-    name: "Worker Responses smoke provider", prefix: "worker", apiType: "responses", baseUrl: provider.url + "/v1",
+    name: "Worker Responses smoke provider", prefix: "worker", apiType: "chat", baseUrl: provider.url + "/v1",
   });
   await configure("providers", { provider: workerProvider.id, name: "Worker smoke", apiKey: "mock-worker-key" });
+  await configure("provider-nodes/" + workerProvider.id, {
+    name: workerProvider.name, prefix: "worker", apiType: "responses", baseUrl: provider.url + "/v1",
+  }, "PUT");
   const worker = await call(router, "/v1/chat/completions", {
     model: workerProvider.id + "/worker-model",
     userAgent: "antigravity",
@@ -324,6 +332,19 @@ try {
   assert.match(emptyStream, /"code":"empty_completion"/);
   assert.doesNotMatch(emptyStream, /"finish_reason":"stop"/);
   assert.match(emptyStream, /data: \[DONE\]/);
+  const workerJson = await call(router, "/v1/chat/completions", {
+    ...body, model: "worker/worker-model", stream: false,
+  });
+  assert.equal(workerJson.status, 200, await workerJson.clone().text());
+  assert.equal((await workerJson.json()).choices[0].message.content, "worker completed");
+  assert.equal(providerCalls.at(-1).stream, true);
+  const validation = await configure("provider-nodes/validate", {
+    type: "openai-compatible", apiType: "responses", baseUrl: provider.url + "/v1",
+    modelId: "worker-model", apiKey: "mock-worker-key",
+  });
+  assert.deepEqual(validation, { valid: true, method: "responses" });
+  assert.equal(providerCalls.at(-1).stream, true);
+  assert.equal(providerCalls.at(-1).input, "ping");
   console.log("Chat Completions, Responses, Messages, Gemini and mapped MITM streaming passed with a post-start alias");
   if (gateway) console.log("Gateway transform and fail-closed checks passed");
 } catch (error) {

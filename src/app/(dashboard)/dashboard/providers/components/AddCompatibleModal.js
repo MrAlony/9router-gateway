@@ -100,6 +100,7 @@ function AddCompatibleModal({ variant, isOpen, onClose, onCreated }) {
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
           type: config.type,
+          ...(config.hasApiType ? { apiType: formData.apiType } : {}),
           modelId: checkModelId.trim() || undefined,
         }),
       });

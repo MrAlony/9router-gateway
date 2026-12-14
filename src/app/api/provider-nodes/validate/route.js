@@ -55,7 +55,7 @@ const getChatErrorMessage = (status) => {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { baseUrl, apiKey, type, modelId } = body;
+    const { baseUrl, apiKey, type, modelId, apiType } = body;
 
     if (!baseUrl || !apiKey) {
       return NextResponse.json({ error: "Base URL and API key required" }, { status: 400 });
@@ -159,6 +159,28 @@ export async function POST(request) {
     }
 
     // OpenAI Compatible Validation (Default)
+    if (apiType === "responses" && modelId?.trim()) {
+      const upstream = await fetch(`${baseUrl.trim().replace(/\/$/, "")}/responses`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({ model: modelId.trim(), input: "ping", stream: true, store: false }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const streaming = upstream.headers.get("content-type")?.includes("text/event-stream");
+      await upstream.body?.cancel().catch(() => {});
+      if (upstream.ok && streaming) {
+        return NextResponse.json({ valid: true, method: "responses" });
+      }
+      const error = upstream.ok ? "Responses endpoint did not return an event stream"
+        : upstream.status === 401 || upstream.status === 403 ? "API key unauthorized"
+        : `Responses request failed (${upstream.status})`;
+      return NextResponse.json({ valid: false, error, method: "responses" });
+    }
+
     const modelsUrl = `${baseUrl.replace(/\/$/, "")}/models`;
     const res = await fetchWithTimeout(modelsUrl, {
       headers: { "Authorization": `Bearer ${apiKey}` },

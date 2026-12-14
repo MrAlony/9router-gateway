@@ -61,6 +61,7 @@ export default function EditCompatibleNodeModal({ isOpen, node, onSave, onClose,
           baseUrl: formData.baseUrl,
           apiKey: checkKey,
           type: isAnthropic ? "anthropic-compatible" : "openai-compatible",
+          ...(isAnthropic ? {} : { apiType: formData.apiType }),
           modelId: checkModelId.trim() || undefined
         }),
       });
