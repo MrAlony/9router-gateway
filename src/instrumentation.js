@@ -15,5 +15,19 @@ export async function register() {
 
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
+
+    // Start app services (MITM auto-resume, tunnel/tailscale resume, watchdog)
+    // from the server startup hook. The dashboard layout's bootstrap is skipped
+    // when all dashboard routes are served from the prerender cache, so relying
+    // on it alone leaves MITM disabled after a relaunch in standalone builds.
+    if (!global.__appBootstrapped) {
+      global.__appBootstrapped = true;
+      try {
+        const { initializeApp } = await import("@/shared/services/initializeApp");
+        initializeApp().catch((e) => console.error("[Bootstrap] init failed:", e?.message || e));
+      } catch (e) {
+        console.error("[Bootstrap] import failed:", e?.message || e);
+      }
+    }
   }
 }
