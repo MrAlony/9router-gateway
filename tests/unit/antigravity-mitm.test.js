@@ -14,6 +14,7 @@ const {
   extractModel,
 } = require("../../src/mitm/config.js");
 const { decodeBody } = require("../../src/mitm/body.js");
+const { rewriteCatalog, rewriteCatalogResponse } = require("../../src/mitm/antigravityCatalog.js");
 
 describe("Antigravity startup when the inference gateway is required", () => {
   it.each(["googleSearch", "enterpriseWebSearch"])("lets native %s cross the generation endpoint", (searchTool) => {
@@ -89,6 +90,52 @@ describe("Antigravity MITM model handling", () => {
     for (const id of ["gemini-3.8-flash-medium", "gemini-3.8-flash-high", "claude-sonnet-4-6"]) {
       expect((MODEL_NO_MAP.antigravity || []).some((re) => re.test(id))).toBe(false);
     }
+  });
+});
+
+describe("Antigravity catalog context-window overrides", () => {
+  it("overrides maxTokens by exact model slot without changing other models", () => {
+    const catalog = {
+      models: {
+        "gemini-4-hydrogen-tiered-xhigh": { displayName: "Hydrogen", maxTokens: 1048576, maxOutputTokens: 65536 },
+        "gemini-3.8-flash-medium": { displayName: "Flash", maxTokens: 1000000 },
+      },
+    };
+
+    const rewritten = rewriteCatalog(catalog, { "gemini-4-hydrogen-tiered-xhigh": 256000 });
+    expect(rewritten.models["gemini-4-hydrogen-tiered-xhigh"].maxTokens).toBe(256000);
+    expect(rewritten.models["gemini-4-hydrogen-tiered-xhigh"].maxOutputTokens).toBe(65536);
+    expect(rewritten.models["gemini-3.8-flash-medium"].maxTokens).toBe(1000000);
+  });
+
+  it("supports array catalogs and preserves optional input-limit fields", () => {
+    const rewritten = rewriteCatalog({
+      models: [{ id: "models/gemini-4-hydrogen-high", maxTokens: 1048576, maxInputTokens: 1048576, inputTokenLimit: 1048576 }],
+    }, { "gemini-4-hydrogen-high": 128000 });
+    expect(rewritten.models[0]).toMatchObject({
+      id: "models/gemini-4-hydrogen-high",
+      maxTokens: 128000,
+      maxInputTokens: 128000,
+      inputTokenLimit: 128000,
+    });
+  });
+
+  it("decodes a compressed response and returns identity-encoded JSON", async () => {
+    const payload = Buffer.from(JSON.stringify({ models: {
+      "gemini-4-hydrogen-high": { maxTokens: 1048576 },
+    } }));
+    const { gzipSync } = await import("node:zlib");
+    const result = await rewriteCatalogResponse(
+      gzipSync(payload),
+      { "content-type": "application/json", "content-encoding": "gzip", "content-length": String(payload.length) },
+      { __contextWindows: { "gemini-4-hydrogen-high": 192000 } },
+    );
+    expect(result.headers["content-encoding"]).toBeUndefined();
+    expect(JSON.parse(result.bodyBuffer.toString()).models["gemini-4-hydrogen-high"].maxTokens).toBe(192000);
+  });
+
+  it("does not rewrite a catalog when no context overrides are configured", async () => {
+    expect(await rewriteCatalogResponse(Buffer.from("{}"), {}, {})).toBeNull();
   });
 });
 

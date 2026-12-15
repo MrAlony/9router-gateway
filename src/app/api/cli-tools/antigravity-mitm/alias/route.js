@@ -21,7 +21,7 @@ export async function GET(request) {
 // PUT - Save MITM aliases for a specific tool
 export async function PUT(request) {
   try {
-    const { tool, mappings } = await request.json();
+    const { tool, mappings, contextWindows } = await request.json();
 
     if (!tool || !mappings || typeof mappings !== "object") {
       return NextResponse.json({ error: "tool and mappings required" }, { status: 400 });
@@ -38,9 +38,29 @@ export async function PUT(request) {
 
     const filtered = {};
     for (const [alias, model] of Object.entries(mappings)) {
-      if (model && model.trim()) {
+      if (typeof model === "string" && model.trim()) {
         filtered[alias] = model.trim();
       }
+    }
+
+    // Keep catalog capacity metadata alongside aliases in the standalone JSON
+    // cache. It is deliberately namespaced so the MITM resolver never treats
+    // it as a model mapping.
+    if (contextWindows !== undefined) {
+      if (tool !== "antigravity") {
+        return NextResponse.json({ error: "contextWindows are only supported for Antigravity" }, { status: 400 });
+      }
+      if (!contextWindows || typeof contextWindows !== "object" || Array.isArray(contextWindows)) {
+        return NextResponse.json({ error: "contextWindows must be an object" }, { status: 400 });
+      }
+      const filteredContextWindows = Object.create(null);
+      for (const [alias, value] of Object.entries(contextWindows)) {
+        const numeric = typeof value === "string" && value.trim() ? Number(value) : value;
+        if (/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(alias) && Number.isSafeInteger(numeric) && numeric > 0) {
+          filteredContextWindows[alias] = numeric;
+        }
+      }
+      if (Object.keys(filteredContextWindows).length > 0) filtered.__contextWindows = filteredContextWindows;
     }
 
     await setMitmAliasAll(tool, filtered);

@@ -55,4 +55,10 @@ Set subagentsEnabled to false to block worker launches. Add a name such as resea
 
 Antigravity sends delegated and tiered requests using explicit wire IDs such as gemini-4-hydrogen-tiered-high and gemini-4-hydrogen-tiered-xhigh. Map those exact IDs in the Antigravity MITM alias settings as well. The generic dashboard may only show the standard model slots, but the Antigravity alias API stores explicit wire IDs alongside them. Unmapped Antigravity IDs are blocked in gateway mode rather than passed through to Google. Set the target to cx/gpt-6-luna(xhigh) to override the worker's incoming thinking configuration and send reasoning.effort xhigh to Codex.
 
+### Antigravity context-window override
+
+Each model slot in the Antigravity MITM card has an optional **Advertised context window** field (tokens). Set it to the context capacity that matches the model routed by that slot, then save mappings. On `fetchAvailableModels`, the MITM bridge changes that slot's catalog `maxTokens` (and already-present input-limit fields) so Antigravity sees the configured capacity. Leave the field blank to preserve Google's current catalog value. Different slots can use different capacities, including tiered/delegated slots.
+
+This is catalog metadata only: it does not resize the provider model, truncate prompts, or force a particular compaction policy. Antigravity clients may apply their own auto-compaction threshold separately from advertised capacity; therefore this can fix metadata-driven context/compaction mismatches but cannot guarantee a client will compact at exactly that number. Configure a conservative value no larger than the actual upstream model's supported input context. Overrides are stored with Antigravity's existing MITM aliases, so old alias data and unset slots remain unchanged.
+
 See [Antigravity hooks](https://antigravity.google/docs/hooks/) for the global configuration location and the PreToolUse matcher.

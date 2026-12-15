@@ -23,6 +23,7 @@ export default function AntigravityToolCard({
   const [selectedApiKey, setSelectedApiKey] = useState("");
   const [message, setMessage] = useState(null);
   const [modelMappings, setModelMappings] = useState({});
+  const [contextWindows, setContextWindows] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
   const [currentEditingAlias, setCurrentEditingAlias] = useState(null);
   const [modelAliases, setModelAliases] = useState({});
@@ -50,9 +51,11 @@ export default function AntigravityToolCard({
       if (res.ok) {
         const data = await res.json();
         const aliases = data.aliases || {};
+        setContextWindows(aliases.__contextWindows || {});
 
         if (Object.keys(aliases).length > 0) {
-          setModelMappings(aliases);
+          const mappings = Object.fromEntries(Object.entries(aliases).filter(([key]) => key !== "__contextWindows"));
+          setModelMappings(mappings);
         }
       }
     } catch (error) {
@@ -207,7 +210,7 @@ export default function AntigravityToolCard({
       const res = await fetch("/api/cli-tools/antigravity-mitm/alias", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tool: "antigravity", mappings: modelMappings }),
+        body: JSON.stringify({ tool: "antigravity", mappings: modelMappings, contextWindows }),
       });
 
       if (!res.ok) {
@@ -339,34 +342,50 @@ export default function AntigravityToolCard({
               </div>
 
               {tool.defaultModels.map((model) => (
-                <div key={model.alias} className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
-                  <span className="text-xs font-medium text-text-muted sm:text-right">{model.name}</span>
-                  <span className="material-symbols-outlined hidden text-text-muted sm:inline" style={{ fontSize: "14px" }}>arrow_forward</span>
-                  <div className="relative w-full min-w-0">
-                    <input
-                      type="text"
-                      value={modelMappings[model.alias] || ""}
-                      onChange={(e) => handleModelMappingChange(model.alias, e.target.value)}
-                      placeholder='provider/model-id or "default"'
-                      className="h-9 w-full min-w-0 rounded-full pl-3 pr-8 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
-                    />
-                    {modelMappings[model.alias] && (
-                      <button
-                        onClick={() => handleModelMappingChange(model.alias, "")}
-                        className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500"
-                        title="Clear"
-                      >
-                        <span className="material-symbols-outlined" style={{ fontSize: "14px" }}>close</span>
-                      </button>
-                    )}
+                <div key={model.alias} className="flex flex-col gap-1.5 rounded-lg border border-border/60 p-2">
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
+                    <span className="text-xs font-medium text-text-muted sm:text-right">{model.name}</span>
+                    <span className="material-symbols-outlined hidden text-text-muted sm:inline" style={{ fontSize: "14px" }}>arrow_forward</span>
+                    <div className="relative w-full min-w-0">
+                      <input
+                        type="text"
+                        value={modelMappings[model.alias] || ""}
+                        onChange={(e) => handleModelMappingChange(model.alias, e.target.value)}
+                        placeholder='provider/model-id or "default"'
+                        className="h-9 w-full min-w-0 rounded-full pl-3 pr-8 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+                      />
+                      {modelMappings[model.alias] && (
+                        <button
+                          onClick={() => handleModelMappingChange(model.alias, "")}
+                          className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500"
+                          title="Clear"
+                        >
+                          <span className="material-symbols-outlined" style={{ fontSize: "14px" }}>close</span>
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => openModelSelector(model.alias)}
+                      disabled={!hasActiveProviders}
+                      className={`h-9 w-full whitespace-nowrap rounded-full px-3 text-xs transition-colors sm:w-auto sm:shrink-0 ${hasActiveProviders ? "lg-inset text-text-main hover:border-brand-500 cursor-pointer" : "opacity-50 cursor-not-allowed border-border"}`}
+                    >
+                      Select
+                    </button>
                   </div>
-                  <button
-                    onClick={() => openModelSelector(model.alias)}
-                    disabled={!hasActiveProviders}
-                    className={`h-9 w-full whitespace-nowrap rounded-full px-3 text-xs transition-colors sm:w-auto sm:shrink-0 ${hasActiveProviders ? "lg-inset text-text-main hover:border-brand-500 cursor-pointer" : "opacity-50 cursor-not-allowed border-border"}`}
-                  >
-                    Select
-                  </button>
+                  <label className="grid grid-cols-1 gap-1 text-[11px] text-text-muted sm:grid-cols-[8rem_1fr] sm:items-center sm:gap-2">
+                    <span className="sm:text-right">Advertised context window</span>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1000"
+                      inputMode="numeric"
+                      value={contextWindows[model.alias] ?? ""}
+                      onChange={(e) => setContextWindows((prev) => ({ ...prev, [model.alias]: e.target.value }))}
+                      placeholder="Use Antigravity default"
+                      aria-label={`Context window for ${model.name}`}
+                      className="h-8 w-full rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 sm:max-w-64"
+                    />
+                  </label>
                 </div>
               ))}
 
@@ -375,7 +394,7 @@ export default function AntigravityToolCard({
                   variant="primary"
                   size="sm"
                   onClick={handleSaveMappings}
-                  disabled={loading || Object.keys(modelMappings).length === 0}
+                  disabled={loading}
                 >
                   <span className="material-symbols-outlined text-[14px] mr-1">save</span>
                   Save Mappings
