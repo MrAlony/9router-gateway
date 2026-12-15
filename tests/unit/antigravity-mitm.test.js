@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRequire } from "module";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { MITM_TOOLS } from "../../src/shared/constants/cliTools.js";
 
 // config.js is the CJS MITM bundle module (dependency-isolated for the runtime copy).
@@ -12,6 +13,7 @@ const {
   blocksInferenceGatewayPassthrough,
   extractModel,
 } = require("../../src/mitm/config.js");
+const { decodeBody } = require("../../src/mitm/body.js");
 
 describe("Antigravity startup when the inference gateway is required", () => {
   it.each(["googleSearch", "enterpriseWebSearch"])("lets native %s cross the generation endpoint", (searchTool) => {
@@ -146,5 +148,148 @@ describe("Antigravity MITM 'default' keyword passthrough", () => {
     const mapped = resolveMappedModel("antigravity", extracted, aliases);
     expect(isDefaultModelMapping(mapped)).toBe(true);
     expect(blocksInferenceGatewayPassthrough("antigravity", { method: "POST", url: reqUrl }, false, true)).toBe(false);
+  });
+});
+
+describe("MITM request body decoding", () => {
+  const payload = Buffer.from(JSON.stringify({
+    model: "gemini-4-hydrogen-medium",
+    request: { contents: [{ role: "user", parts: [{ text: "hello" }] }] },
+  }));
+
+  it.each([
+    ["gzip", gzipSync(payload)],
+    ["x-gzip", gzipSync(payload)],
+    ["deflate", deflateSync(payload)],
+    ["br", brotliCompressSync(payload)],
+  ])("decodes %s bodies before model extraction", async (encoding, encoded) => {
+    const decoded = await decodeBody(encoded, encoding);
+    expect(decoded.equals(payload)).toBe(true);
+    expect(extractModel("/v1internal:streamGenerateContent", decoded)).toBe("gemini-4-hydrogen-medium");
+  });
+
+  it("decodes stacked content-encodings in reverse order", async () => {
+    const encoded = brotliCompressSync(gzipSync(payload));
+    expect((await decodeBody(encoded, "gzip, br")).equals(payload)).toBe(true);
+  });
+
+  it("leaves identity and absent encodings untouched", async () => {
+    expect((await decodeBody(payload, undefined)).equals(payload)).toBe(true);
+    expect((await decodeBody(payload, "identity")).equals(payload)).toBe(true);
+  });
+
+  it("rejects unknown encodings instead of treating them as JSON", async () => {
+    await expect(decodeBody(payload, "made-up")).rejects.toThrow("Unsupported content-encoding");
+  });
+});
+
+describe("Antigravity MITM strict slot resolution", () => {
+  const hydrogenAliases = {
+    "gemini-4-hydrogen-tiered-high": "subq-ai/subq-savant-1.4(low)",
+    "gemini-4-hydrogen-tiered-xhigh": "subq-ai/subq-savant-1.4(high)",
+  };
+
+  it.each([
+    ["gemini-4-hydrogen-tiered-high", "subq-ai/subq-savant-1.4(low)"],
+    ["gemini-4-hydrogen-tiered-xhigh", "subq-ai/subq-savant-1.4(high)"],
+  ])("routes the mapped wire ID %s to its exact target", (model, expected) => {
+    expect(resolveMappedModel("antigravity", model, hydrogenAliases)).toBe(expected);
+  });
+
+  it.each([
+    "gemini-4-hydrogen-tiered",
+    "gemini-4-hydrogen-tiered-low",
+    "gemini-4-hydrogen-tiered-medium",
+    "gemini-4-hydrogen-tiered-ultra",
+    "gemini",
+    "gemini-4",
+    "gemini-4-hydrogen",
+  ])("does not prefix-map unmapped ID %s to a neighboring slot", (model) => {
+    expect(resolveMappedModel("antigravity", model, hydrogenAliases)).toBe(null);
+  });
+
+  it("keeps unrelated Gemini 4 families blocked even when flash/pro fallbacks are mapped", () => {
+    const aliases = {
+      "gemini-3.8-flash-high": "subq/flash",
+      "gemini-pro-agent": "subq/pro",
+      "gemini-4-hydrogen-tiered-high": "subq/hydrogen",
+    };
+    for (const model of [
+      "gemini-4-argon-medium",
+      "gemini-4-carbon-medium",
+      "gemini-4-neon-high",
+      "gemini-3.8-flash-medium",
+    ]) {
+      expect(resolveMappedModel("antigravity", model, aliases)).toBe(null);
+    }
+  });
+
+  it("treats blank alias values as unmapped and trims real values", () => {
+    const aliases = {
+      "gemini-4-hydrogen-low": "   ",
+      "gemini-4-hydrogen-high": "  default  ",
+    };
+    expect(resolveMappedModel("antigravity", "gemini-4-hydrogen-low", aliases)).toBe(null);
+    expect(resolveMappedModel("antigravity", "gemini-4-hydrogen-high", aliases)).toBe("default");
+  });
+
+  it("extracts explicit tiered hydrogen wire IDs and generic tiered thinking levels", () => {
+    const url = "/v1internal:streamGenerateContent";
+    expect(extractModel(url, Buffer.from(JSON.stringify({ model: "gemini-4-hydrogen-tiered-high" }))))
+      .toBe("gemini-4-hydrogen-tiered-high");
+    expect(extractModel(url, Buffer.from(JSON.stringify({ model: "gemini-4-hydrogen-tiered-xhigh" }))))
+      .toBe("gemini-4-hydrogen-tiered-xhigh");
+    expect(extractModel(url, Buffer.from(JSON.stringify({
+      model: "gemini-4-hydrogen-tiered",
+      request: { generationConfig: { thinkingConfig: { thinkingLevel: "xhigh" } } },
+    })))).toBe("gemini-4-hydrogen-tiered-xhigh");
+    expect(extractModel(url, Buffer.from(JSON.stringify({ model: "gemini-4-hydrogen-tiered" }))))
+      .toBe("gemini-4-hydrogen-tiered-high");
+  });
+
+  it("exposes the tiered XHigh slot in MITM_TOOLS", () => {
+    const ag = MITM_TOOLS.antigravity;
+    expect(ag.modelAliases).toContain("gemini-4-hydrogen-tiered-xhigh");
+    expect(ag.defaultModels.find((m) => m.id === "gemini-4-hydrogen-tiered-xhigh")?.alias)
+      .toBe("gemini-4-hydrogen-tiered-xhigh");
+  });
+});
+
+describe("Antigravity MITM handler mapped-model enforcement", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["missing model field", { request: { contents: [] } }],
+    ["empty model field", { model: "", request: { contents: [] } }],
+    ["different model field", { model: "gemini-4-hydrogen-low", request: { contents: [] } }],
+  ])("rewrites %s to the resolved mapping before calling 9Router", async (_, body) => {
+    const requireHandler = createRequire(import.meta.url);
+    const { intercept } = requireHandler("../../src/mitm/handlers/antigravity.js");
+    const fetchMock = vi.fn(async () => new Response(
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const res = {
+      destroyed: false,
+      headersSent: false,
+      once() {},
+      off() {},
+      writeHead() {},
+      write() {},
+      end() {},
+    };
+    await intercept(
+      { url: "/v1internal:streamGenerateContent?alt=sse", headers: {} },
+      res,
+      Buffer.from(JSON.stringify(body)),
+      "subq-ai/subq-savant-1.4(low)",
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.model).toBe("subq-ai/subq-savant-1.4(low)");
   });
 });

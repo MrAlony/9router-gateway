@@ -63,6 +63,7 @@ async function main() {
   const workerSlots = new Set(Object.values(MODEL_SYNONYMS.antigravity)
     .filter((name) => /^gemini-3\.[678]-flash-(low|medium|high)$/.test(name)));
   workerSlots.add("gemini-4-hydrogen-tiered-high");
+  workerSlots.add("gemini-4-hydrogen-tiered-xhigh");
   if (values["map-hydrogen-xhigh"]) workerSlots.add("gemini-4-hydrogen-xhigh");
   for (const slot of workerSlots) aliases[slot] = model;
   const saved = await api.saveMitmMappings("antigravity", aliases);

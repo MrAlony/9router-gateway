@@ -77,19 +77,34 @@ function isDefaultModelMapping(mappedModel) {
   return typeof mappedModel === "string" && mappedModel.trim().toLowerCase() === "default";
 }
 
+function mappedAliasValue(aliases, key) {
+  const value = aliases?.[key];
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 function resolveMappedModel(tool, model, aliases) {
   if (!model || !aliases) return null;
   // Normalize via synonym map (e.g., public AG names -> backend model ids)
   const normalizedModel = String(model).replace(/^models\//, "");
   const lookup = MODEL_SYNONYMS?.[tool]?.[normalizedModel] || normalizedModel;
-  if (aliases[lookup]) return aliases[lookup];
-  // Prefix match fallback
-  const prefixKey = Object.keys(aliases).find(k => k && aliases[k] && (lookup.startsWith(k) || k.startsWith(lookup)));
-  if (prefixKey) return aliases[prefixKey];
+  const exact = mappedAliasValue(aliases, lookup);
+  if (exact) return exact;
+  // Legacy prefix fallback for non-Antigravity tools. Antigravity wire IDs are explicit
+  // slots; prefix matching there silently maps near-miss/unmapped IDs to a neighboring slot.
+  if (tool !== "antigravity") {
+    const prefixKey = Object.keys(aliases).find(k => k && mappedAliasValue(aliases, k) && (lookup.startsWith(k) || k.startsWith(lookup)));
+    if (prefixKey) return mappedAliasValue(aliases, prefixKey);
+  }
+  if (tool === "antigravity" && ANTIGRAVITY_CANONICAL_MODELS.has(lookup)) return null;
   // Pattern fallback: catches AG renamed variants (e.g. deprecated pro IDs -> gemini-pro-agent)
   const patterns = MODEL_PATTERNS?.[tool] || [];
   for (const { match, alias } of patterns) {
-    if (match.test(lookup) && aliases[alias]) return aliases[alias];
+    if (match.test(lookup)) {
+      const patterned = mappedAliasValue(aliases, alias);
+      if (patterned) return patterned;
+    }
   }
   return null;
 }
@@ -155,6 +170,23 @@ const MODEL_SYNONYMS = {
     "claude-opus-4.6-thinking": "claude-opus-4-6-thinking",
   },
 };
+
+// Explicit Antigravity slots exposed by the MITM settings. If one of these IDs is
+// unmapped, it must stay blocked instead of falling through to a broad regex pattern.
+const ANTIGRAVITY_CANONICAL_MODELS = new Set([
+  "gemini-4-carbon-high", "gemini-4-carbon-medium", "gemini-4-carbon-low",
+  "gemini-4-argon-high", "gemini-4-argon-medium", "gemini-4-argon-low",
+  "gemini-4-neon-xhigh", "gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-neon-low",
+  "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+  "gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen-tiered-xhigh",
+  "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
+  "gemini-3.7-flash-high", "gemini-3.7-flash-medium", "gemini-3.7-flash-low",
+  "gemini-3.6-flash-high", "gemini-3.6-flash-medium", "gemini-3.6-flash-low",
+  "gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-pro-agent",
+  "claude-sonnet-5-5", "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high", "claude-sonnet-5-5-max",
+  "claude-opus-5-5", "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high", "claude-opus-5-5-max",
+  "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium",
+]);
 
 // Pattern fallback: rawModel regex → canonical alias key (when exact + prefix match fail)
 // Order matters: more specific patterns first. Catches AG renamed variants (e.g. gemini-pro-agent)
@@ -237,14 +269,18 @@ function extractModel(url, body) {
     }
     const model = urlModel || parsed.model || null;
     const cleanModelName = String(model).replace(/^models\//, "");
+    const rawLevel = parsed.request?.generationConfig?.thinkingConfig?.thinkingLevel
+      || parsed.generationConfig?.thinkingConfig?.thinkingLevel;
     if (cleanModelName === "gemini-3.6-flash-tiered" || cleanModelName === "gemini-3.7-flash-tiered" || cleanModelName === "gemini-3.8-flash-tiered") {
       const ver = cleanModelName.includes("3.8") ? "3.8" : cleanModelName.includes("3.7") ? "3.7" : "3.6";
-      const rawLevel = parsed.request?.generationConfig?.thinkingConfig?.thinkingLevel
-        || parsed.generationConfig?.thinkingConfig?.thinkingLevel;
       const level = ["high", "medium", "low"].includes(String(rawLevel).toLowerCase())
         ? String(rawLevel).toLowerCase()
         : "medium";
       return `gemini-${ver}-flash-${level}`;
+    }
+    if (cleanModelName === "gemini-4-hydrogen-tiered") {
+      const level = String(rawLevel).toLowerCase() === "xhigh" ? "xhigh" : "high";
+      return `gemini-4-hydrogen-tiered-${level}`;
     }
     return model;
   } catch {

@@ -58,7 +58,7 @@ async function intercept(req, res, bodyBuffer, mappedModel) {
   res.once("close", onClose);
   try {
     const body = JSON.parse(bodyBuffer.toString());
-    if (body.model) body.model = mappedModel;
+    if (mappedModel) body.model = mappedModel;
     // Keep the upstream stream so it uses the same translation as streaming
     // turns; the generateContent client needs a single JSON response instead.
     if (isGenerate) body.stream = true;

@@ -7,6 +7,7 @@ const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
 const { log, err, dumpRequest, createResponseDumper, clearDumpDir } = require("./logger");
+const { collectBodyRaw, decodeBody } = require("./body");
 const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, isAntigravityWebSearch, isDefaultModelMapping, resolveMappedModel, blocksInferenceGatewayPassthrough, extractModel } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
@@ -85,15 +86,6 @@ async function resolveTargetIP(hostname) {
   const addresses = await resolve4(hostname);
   cachedTargetIPs[hostname] = { ip: addresses[0], ts: Date.now() };
   return cachedTargetIPs[hostname].ip;
-}
-
-function collectBodyRaw(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on("data", chunk => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
 }
 
 function getMappedModel(tool, model) {
@@ -293,23 +285,29 @@ const server = https.createServer(sslOptions, async (req, res) => {
       return;
     }
 
-    const bodyBuffer = await collectBodyRaw(req);
+    const rawBody = await collectBodyRaw(req);
+    let bodyBuffer = rawBody;
+    try {
+      bodyBuffer = await decodeBody(rawBody, req.headers["content-encoding"]);
+    } catch (e) {
+      err(`Failed to decode request body (${req.headers["content-encoding"] || "unknown"}): ${e.message}`);
+    }
     if (ENABLE_FILE_LOG) dumpRequest(req, bodyBuffer, "raw");
 
     // Anti-loop: skip requests from 9Router
     if (req.headers[INTERNAL_REQUEST_HEADER.name] === INTERNAL_REQUEST_HEADER.value) {
-      return passthrough(req, res, bodyBuffer);
+      return passthrough(req, res, rawBody);
     }
 
     const tool = getToolForHost(req.headers.host);
-    if (!tool) return passthrough(req, res, bodyBuffer);
+    if (!tool) return passthrough(req, res, rawBody);
 
     if (isAntigravityWebSearch(tool, req, bodyBuffer)) {
-      return passthrough(req, res, bodyBuffer, undefined, true);
+      return passthrough(req, res, rawBody, undefined, true);
     }
 
     // Kiro IDE posts chat to `/` with x-amz-target (not path /generateAssistantResponse)
-    if (!isChatRequest(tool, req)) return passthrough(req, res, bodyBuffer);
+    if (!isChatRequest(tool, req)) return passthrough(req, res, rawBody);
 
     // Cursor uses binary proto — model extraction not possible at this layer.
     // Delegate directly to handler which decodes proto internally.
@@ -323,16 +321,16 @@ const server = https.createServer(sslOptions, async (req, res) => {
     // tab-autocomplete) so latency-critical inline completion stays native. Silent — this
     // is by design, not a leak, and fires per keystroke. See MODEL_NO_MAP in config.js.
     if (model && (MODEL_NO_MAP[tool] || []).some((re) => re.test(model))) {
-      return passthrough(req, res, bodyBuffer);
+      return passthrough(req, res, rawBody);
     }
 
     const mappedModel = getMappedModel(tool, model);
     if (!mappedModel) {
-      return passthrough(req, res, bodyBuffer);
+      return passthrough(req, res, rawBody);
     }
 
     if (tool === "antigravity" && isDefaultModelMapping(mappedModel)) {
-      return passthrough(req, res, bodyBuffer, undefined, false, true);
+      return passthrough(req, res, rawBody, undefined, false, true);
     }
 
     return handlers[tool].intercept(req, res, bodyBuffer, mappedModel, passthrough);
