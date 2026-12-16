@@ -156,4 +156,22 @@ describe("forceStream provider config", { timeout: 20_000 }, () => {
     expect(executeMock).toHaveBeenCalledTimes(1);
     expect(executeMock.mock.calls[0][0].stream).toBe(true);
   });
+
+  it("streams to dynamic Responses API nodes for non-streaming clients", async () => {
+    const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
+    const options = makeOptions(false);
+    options.body = {
+      model: "jarvisai/model",
+      input: [{ role: "user", content: "hello" }],
+      stream: false,
+    };
+    options.modelInfo = { provider: "openai-compatible-chat-test", model: "model" };
+    options.credentials.providerSpecificData = { apiType: "responses" };
+
+    await handleChatCore(options);
+
+    expect(executeMock).toHaveBeenCalledTimes(1);
+    expect(executeMock.mock.calls[0][0].stream).toBe(true);
+    expect(executeMock.mock.calls[0][0].clientRequestedStreaming).toBe(false);
+  });
 });

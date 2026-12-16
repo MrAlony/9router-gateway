@@ -144,7 +144,12 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (preTranslateRtkLine) console.log(preTranslateRtkLine);
 
   const clientRequestedStreaming = body.stream === true || sourceFormat === FORMATS.ANTIGRAVITY || sourceFormat === FORMATS.GEMINI || sourceFormat === FORMATS.GEMINI_CLI;
-  const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true;
+  // Responses API upstreams require streaming even when the public client asks
+  // for a JSON response. The streaming-to-JSON adapter below restores the
+  // client's requested response mode. This also covers dynamic compatible
+  // nodes whose runtime format comes from credentials rather than PROVIDERS.
+  const providerRequiresStreaming = PROVIDERS[provider]?.forceStream === true
+    || targetFormat === FORMATS.OPENAI_RESPONSES;
   let stream = providerRequiresStreaming ? true : (body.stream !== false);
 
   // Image generation models require non-streaming (Google v1internal:generateContent)
