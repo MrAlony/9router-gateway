@@ -581,15 +581,16 @@ export async function handleComboChat({
       const claudeError = provider === "claude"
         ? classifyClaudeError(result.status, errorText, result.headers)
         : null;
-      const { shouldFallback, cooldownMs, requestScoped } = claudeError
+      const { shouldFallback, cooldownMs, requestScoped, providerScoped } = claudeError
         ? {
             shouldFallback: !claudeError.requestScoped,
             cooldownMs: claudeError.cooldownMs || 0,
             requestScoped: claudeError.requestScoped === true,
+            providerScoped: false,
           }
         : checkFallbackError(result.status, errorText, 0, provider);
 
-      if (!shouldFallback && !requestScoped) {
+      if (!shouldFallback && !requestScoped && !providerScoped) {
         log.warn("COMBO", `Model ${modelStr} failed (no fallback)`, { status: result.status });
         return result;
       }
@@ -599,13 +600,14 @@ export async function handleComboChat({
       // credential is unhealthy. Members run on different providers with
       // different validation, so the next member may well serve it. Advance
       // without a cooldown, and without waiting: there is nothing to recover.
-      // checkFallbackError() reports no account fallback here on purpose (a
-      // request-scoped fault must not evict a healthy account from rotation).
-      if (requestScoped) {
-        log.warn("COMBO", `Model ${modelStr} rejected the request (${result.status}), trying next`, { status: result.status });
+      // A provider-scoped transient outage is shared by all accounts of this
+      // provider, so try the next combo member immediately instead of cooling
+      // the whole credential pool down.
+      if (requestScoped || providerScoped) {
+        log.warn("COMBO", `Model ${modelStr} ${providerScoped ? "upstream unavailable" : "rejected the request"} (${result.status}), trying next`, { status: result.status });
         lastError = errorText || String(result.status);
         if (!lastStatus) lastStatus = result.status;
-        if (!requestScopedResult) requestScopedResult = result;
+        if (requestScoped && !requestScopedResult) requestScopedResult = result;
         continue;
       }
 

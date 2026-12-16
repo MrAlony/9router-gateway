@@ -56,4 +56,10 @@ describe("checkFallbackError — request-scoped vs account-scoped failures", () 
     expect(result.shouldFallback).toBe(true);
     expect(result.cooldownMs).toBeGreaterThan(0);
   });
+
+  it("does not lock or rotate credentials for a provider-wide relay outage", () => {
+    expect(checkFallbackError(502, JSON.stringify({
+      error: { message: "Upstream service temporarily unavailable", type: "upstream_error" },
+    }))).toEqual({ shouldFallback: false, cooldownMs: 0, providerScoped: true });
+  });
 });

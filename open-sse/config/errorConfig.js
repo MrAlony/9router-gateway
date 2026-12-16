@@ -58,6 +58,11 @@ const COOLDOWN = {
  */
 export const ERROR_RULES = [
   // --- Text-based rules (checked first, order = priority) ---
+  // Relays such as sub2api collapse upstream 5xx responses into this generic
+  // 502. The outage belongs to the provider upstream, not to the individual
+  // API key, so rotating through every connection only multiplies the wait
+  // and locks healthy keys out of subsequent requests.
+  { text: "upstream service temporarily unavailable", providerScoped: true },
   { provider: "codex", text: "model is not supported when using codex with a chatgpt account", cooldownMs: MAX_RATE_LIMIT_COOLDOWN_MS },
   // Intl gateway blocks affect the account/IP, so let the connection back off.
   { provider: "codebuddy-intl", text: "request illegal", backoff: true },

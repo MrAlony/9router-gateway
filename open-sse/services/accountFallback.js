@@ -18,13 +18,16 @@ export function getQuotaCooldown(backoffLevel = 0) {
  * @param {number} status - HTTP status code
  * @param {string} errorText - Error message text
  * @param {number} backoffLevel - Current backoff level for exponential backoff
- * @returns {{ shouldFallback: boolean, cooldownMs: number, newBackoffLevel?: number, requestScoped?: boolean }}
+ * @returns {{ shouldFallback: boolean, cooldownMs: number, newBackoffLevel?: number, requestScoped?: boolean, providerScoped?: boolean }}
  *
  * `shouldFallback` answers "is the CREDENTIAL at fault?" (account rotation).
  * `requestScoped` answers "is the REQUEST itself what this member rejected?"
  * (combo rotation). They are different questions: a context overflow or a
  * validation 400 means the credential is healthy but this member cannot serve
  * this request, so combo rotation must still try the next member.
+ * `providerScoped` is a transient upstream outage shared by every account of
+ * the provider: do not rotate/lock credentials, but combos should still try a
+ * different provider member.
  */
 export function checkFallbackError(status, errorText, backoffLevel = 0, provider = null) {
   const lowerError = errorText
@@ -35,6 +38,9 @@ export function checkFallbackError(status, errorText, backoffLevel = 0, provider
     if (rule.provider && rule.provider !== provider) continue;
     // Text-based rule: match substring in error message
     if (rule.text && lowerError && lowerError.includes(rule.text)) {
+      if (rule.providerScoped) {
+        return { shouldFallback: false, cooldownMs: 0, providerScoped: true };
+      }
       if (rule.backoff) {
         const newLevel = Math.min(backoffLevel + 1, BACKOFF_CONFIG.maxLevel);
         return { shouldFallback: true, cooldownMs: getQuotaCooldown(newLevel), newBackoffLevel: newLevel };
