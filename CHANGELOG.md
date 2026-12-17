@@ -1,3 +1,11 @@
+# v0.6.2-gateway.7 (2026-12-17)
+
+## Fixes
+- **Antigravity Desktop compaction**: make each configured MITM slot's context-window override control the active checkpointer as well as model capacity. Match public catalog slot IDs, reserve output capacity above the input budget, inherit native/shared checkpoint settings, and bind summaries to the slot's internal model ID. Preserve unrelated models, experiments, and output limits.
+- **Configuration**: set the context window for the exact slot used in Antigravity through the MITM model editor. Leave headroom below the upstream conversation cap; for example, 240,000 input tokens for a 270,000-token upstream limit. Existing settings remain configurable; no provider-specific limit is hardcoded. After installing the update, restart 9Router/MITM and fully reopen Antigravity to refresh its model catalog. Conversations already over the upstream limit may require a new chat.
+- **Validation**: 79 focused MITM tests pass, including checkpoint inheritance, internal model routing, output reserves, malformed profiles, compressed responses, and input immutability. The bundled MITM compiles and passes syntax validation; working behavior was also confirmed by a user on Desktop 2.41.1. The checkpoint profile follows the community implementation in [agy-byom PR #40](https://github.com/minhdevtry/agy-byom/pull/40).
+- **Security**: this change rewrites model catalog metadata in 9Router's existing MITM path. It does not modify Antigravity application files or add credential/prompt logging; authentication, certificate trust, and request forwarding protections are unchanged.
+
 # v0.6.2 (2026-12-13)
 
 ## Features

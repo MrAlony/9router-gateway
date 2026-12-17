@@ -94,7 +94,11 @@ describe("Antigravity MITM model handling", () => {
 });
 
 describe("Antigravity catalog context-window overrides", () => {
-  it("overrides maxTokens by exact model slot without changing other models", () => {
+  const checkpointKey = "CASCADE_USE_EXPERIMENT_CHECKPOINTER";
+  const checkpoint = (entry) => JSON.parse(entry.modelExperiments.experiments[checkpointKey].stringValue);
+  const experiments = (config) => ({ experiments: { [checkpointKey]: { stringValue: JSON.stringify(config) } } });
+
+  it("reserves output above the input limit for only the exact model slot", () => {
     const catalog = {
       models: {
         "gemini-4-hydrogen-tiered-xhigh": { displayName: "Hydrogen", maxTokens: 1048576, maxOutputTokens: 65536 },
@@ -103,7 +107,7 @@ describe("Antigravity catalog context-window overrides", () => {
     };
 
     const rewritten = rewriteCatalog(catalog, { "gemini-4-hydrogen-tiered-xhigh": 256000 });
-    expect(rewritten.models["gemini-4-hydrogen-tiered-xhigh"].maxTokens).toBe(256000);
+    expect(rewritten.models["gemini-4-hydrogen-tiered-xhigh"].maxTokens).toBe(321536);
     expect(rewritten.models["gemini-4-hydrogen-tiered-xhigh"].maxOutputTokens).toBe(65536);
     expect(rewritten.models["gemini-3.8-flash-medium"].maxTokens).toBe(1000000);
   });
@@ -114,7 +118,7 @@ describe("Antigravity catalog context-window overrides", () => {
     }, { "gemini-4-hydrogen-high": 128000 });
     expect(rewritten.models[0]).toMatchObject({
       id: "models/gemini-4-hydrogen-high",
-      maxTokens: 128000,
+      maxTokens: 168000,
       maxInputTokens: 128000,
       inputTokenLimit: 128000,
     });
@@ -131,7 +135,125 @@ describe("Antigravity catalog context-window overrides", () => {
       { __contextWindows: { "gemini-4-hydrogen-high": 192000 } },
     );
     expect(result.headers["content-encoding"]).toBeUndefined();
-    expect(JSON.parse(result.bodyBuffer.toString()).models["gemini-4-hydrogen-high"].maxTokens).toBe(192000);
+    const entry = JSON.parse(result.bodyBuffer.toString()).models["gemini-4-hydrogen-high"];
+    expect(entry.maxTokens).toBe(232000);
+    expect(checkpoint(entry).max_token_limit).toBe("192000");
+    expect(result.headers["content-length"]).toBe(String(result.bodyBuffer.length));
+  });
+
+  it("uses the public map key and makes a 260K checkpoint fit the host input budget", () => {
+    const source = {
+      model: "MODEL_PLACEHOLDER_M12",
+      id: "internal-id",
+      maxTokens: 1048576,
+      maxOutputTokens: 65536,
+    };
+    const catalog = { models: { "gemini-4-hydrogen-medium": source, untouched: { ...source } } };
+    const before = JSON.stringify(catalog);
+    const rewritten = rewriteCatalog(catalog, { "gemini-4-hydrogen-medium": 260000 });
+    const entry = rewritten.models["gemini-4-hydrogen-medium"];
+    const config = checkpoint(entry);
+    expect(entry.maxTokens - Math.max(entry.maxOutputTokens, 40000)).toBe(260000);
+    expect(config).toMatchObject({
+      enabled: true,
+      strategy: "CHECKPOINT_STRATEGY_SAME_MODEL",
+      max_token_limit: "260000",
+      token_threshold: "50000",
+      max_output_tokens: "32768",
+      checkpoint_model: "MODEL_PLACEHOLDER_M12",
+      use_last_planner_model: true,
+      use_model_reported_token_count: true,
+      session_summary_prompt_override: "",
+    });
+    expect(rewritten.models.untouched).toBe(catalog.models.untouched);
+    expect(JSON.stringify(catalog)).toBe(before);
+  });
+
+  it("inherits the active shared profile and replaces unsafe limits and summary routing", () => {
+    const catalog = {
+      sharedModelExperiments: {
+        common: experiments({
+          enabled: true,
+          strategy: "CHECKPOINT_STRATEGY_SAME_MODEL",
+          checkpoint_model: "MODEL_PLACEHOLDER_M1",
+          max_token_limit: "1000000",
+          token_threshold: "999999",
+          max_output_tokens: "65536",
+          include_artifact_snapshots: false,
+          session_summary_prompt_override: "native model prompt",
+          maxTokenLimit: "1000000",
+          useLastPlannerModel: false,
+          contextWindow: 1000000,
+        }),
+      },
+      models: { slot: { model: "MODEL_PLACEHOLDER_M12", maxOutputTokens: 8192 } },
+    };
+    const config = checkpoint(rewriteCatalog(catalog, { slot: 240000 }).models.slot);
+    expect(config).toMatchObject({
+      max_token_limit: "240000",
+      token_threshold: "50000",
+      max_output_tokens: "8192",
+      checkpoint_model: "MODEL_PLACEHOLDER_M12",
+      include_artifact_snapshots: false,
+      session_summary_prompt_override: "",
+    });
+    for (const key of ["maxTokenLimit", "useLastPlannerModel", "contextWindow"]) {
+      expect(config).not.toHaveProperty(key);
+    }
+  });
+
+  it("preserves per-model experiments and completes a disabled, partial checkpointer", () => {
+    const source = {
+      model: "MODEL_PLACEHOLDER_M3",
+      modelExperiments: {
+        extraMetadata: "keep",
+        experiments: {
+          unrelated: { boolValue: true },
+          [checkpointKey]: { stringValue: JSON.stringify({ enabled: false, is_sync: false }) },
+        },
+      },
+    };
+    const entry = rewriteCatalog({ models: { slot: source } }, { slot: 260000 }).models.slot;
+    expect(checkpoint(entry)).toMatchObject({ enabled: true, is_sync: false, max_user_requests: 10 });
+    expect(entry.modelExperiments.extraMetadata).toBe("keep");
+    expect(entry.modelExperiments.experiments.unrelated).toEqual({ boolValue: true });
+  });
+
+  it.each(["broken JSON", "null", "[]"])("recovers a malformed profile: %s", (raw) => {
+    const entry = rewriteCatalog({ models: { slot: {
+      model: "MODEL_PLACEHOLDER_M3",
+      modelExperiments: { experiments: { [checkpointKey]: { stringValue: raw } } },
+    } } }, { slot: 260000 }).models.slot;
+    expect(checkpoint(entry)).toMatchObject({ enabled: true, max_token_limit: "260000" });
+  });
+
+  it("uses an active native profile when the mapped slot has none", () => {
+    const native = { modelExperiments: experiments({
+      enabled: true,
+      strategy: "CHECKPOINT_STRATEGY_SAME_MODEL",
+      checkpoint_model: "MODEL_PLACEHOLDER_M1",
+      include_conversation_log: true,
+    }) };
+    const catalog = { models: { native, slot: { model: "MODEL_PLACEHOLDER_M2" } } };
+    const rewritten = rewriteCatalog(catalog, { slot: 260000 });
+    expect(checkpoint(rewritten.models.slot)).toMatchObject({
+      checkpoint_model: "MODEL_PLACEHOLDER_M2", include_conversation_log: true,
+    });
+    expect(rewritten.models.native).toBe(native);
+  });
+
+  it("keeps small context and output budgets valid without inheriting a different model", () => {
+    const entry = rewriteCatalog({ models: { slot: { maxOutputTokens: 2048 } } }, { slot: 3000 }).models.slot;
+    const config = checkpoint(entry);
+    expect(Number(config.token_threshold)).toBeLessThan(3000);
+    expect(Number(config.max_output_tokens)).toBeLessThan(3000);
+    expect(Number(config.max_output_tokens)).toBeLessThanOrEqual(2048);
+    expect(config).not.toHaveProperty("checkpoint_model");
+  });
+
+  it.each([0, 1, -5, 1.5, "260000", Number.MAX_SAFE_INTEGER])("ignores invalid or overflowing capacity %j", (limit) => {
+    const entry = { maxTokens: 1000000 };
+    expect(rewriteCatalog({ models: { slot: entry } }, { slot: limit }).models.slot).toBe(entry);
   });
 
   it("does not rewrite a catalog when no context overrides are configured", async () => {
